@@ -982,3 +982,6 @@ The files live in the named volume `s3data` (step 18), so they survive `make dow
 - [boto3: `generate_presigned_url`](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3/client/generate_presigned_url.html) (Python SDK)
 - [SeaweedFS: Amazon S3 API](https://github.com/seaweedfs/seaweedfs/wiki/Amazon-S3-API) (the local server)
 - [Nginx: `proxy_set_header`](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_set_header) and [`limit_except`](https://nginx.org/en/docs/http/ngx_core_module.html#limit_except) (Nginx)
+
+## Go deeper
+- Course: [AWS 02 - IAM: users, roles, policies, access keys](../courses/aws/02-iam.md)
