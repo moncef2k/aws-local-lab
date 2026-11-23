@@ -19,7 +19,7 @@ and links to the official documentation.
 | 07 | [ElastiCache](./07-elasticache.md) | ✅ written | Redis container (Lab 05) |
 | 08 | [S3: buckets, objects, presigned URLs](./08-s3.md) | ✅ written | SeaweedFS (Lab 06) |
 | 09 | CloudFront and CDNs | on request | Nginx caching headers (Lab 08) |
-| 10 | SQS: standard and FIFO queues | ⬜ planned | Redis list, then an emulator (Labs 07, 13) |
+| 10 | [SQS: standard and FIFO queues](./10-sqs.md) | ✅ written | Redis list, then an emulator (Labs 07, 13) |
 | 11 | DynamoDB | on request | emulator (Lab 13) |
 | 12 | CloudWatch: metrics, logs, alarms | ⬜ planned | Prometheus, Grafana, Loki (Lab 09) |
 | 13 | Pricing and cost control | ⬜ planned | the "Rough cost" line of every lab |

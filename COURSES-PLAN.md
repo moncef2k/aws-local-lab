@@ -201,7 +201,7 @@ on top of the 2-per-step cap (and with its own ticket created then).
 | 07 | ElastiCache | `07-elasticache.md` | step 15 (Lab 05) | step 25 | AWSLAB-114 | Redis container stands in for ElastiCache |
 | 08 | S3: buckets, objects, presigned URLs | `08-s3.md` | step 18 (Lab 06) | step 33 | AWSLAB-130 | SeaweedFS (local S3), `POST /upload` |
 | 09 | CloudFront and CDNs | `09-cloudfront.md` | step 26 (Lab 08) | on request | - | Static frontend + caching headers (Lab 08) |
-| 10 | SQS: standard and FIFO queues | `10-sqs.md` | step 22 (Lab 07) | step 34 | - | Redis queue now, SQS in steps 56-58 |
+| 10 | SQS: standard and FIFO queues | `10-sqs.md` | step 22 (Lab 07) | step 34 | AWSLAB-132 | Redis queue now, SQS in steps 56-58 |
 | 11 | DynamoDB | `11-dynamodb.md` | step 55 (Lab 13) | on request | - | Table created with Terraform |
 | 12 | CloudWatch: metrics, logs, alarms | `12-cloudwatch.md` | step 29 (Lab 09) | step 40 | - | Prometheus / Grafana / Loki stand in for it |
 | 13 | Pricing and cost control | `13-pricing.md` | step 2 (Lab 01) | step 35 | - | The 'Rough cost' line of every lab |

@@ -1333,3 +1333,6 @@ The queue and the job records live **in Redis without a volume**, so any `make d
 - [Redis: `BLMOVE`](https://redis.io/docs/latest/commands/blmove/) and [`LMOVE`](https://redis.io/docs/latest/commands/lmove/), and the reliable-queue pattern (Redis)
 - [Pillow: `Image.thumbnail`](https://pillow.readthedocs.io/en/stable/reference/Image.html#PIL.Image.Image.thumbnail) and [`ImageOps.exif_transpose`](https://pillow.readthedocs.io/en/stable/reference/ImageOps.html#PIL.ImageOps.exif_transpose) (Pillow)
 - [FastAPI: response model, `response_model_exclude_none`](https://fastapi.tiangolo.com/tutorial/response-model/) (FastAPI)
+
+## Go deeper
+- Course: [AWS 10 - SQS: standard and FIFO queues](../courses/aws/10-sqs.md)
