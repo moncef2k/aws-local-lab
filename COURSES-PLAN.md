@@ -362,7 +362,8 @@ back and the plan updated.
 26. [x] Step 30 modules written (Caching 05 and FastAPI 05).
 27. [x] Step 31 modules written (Caching 06 and FastAPI 06). The Caching course is now complete (6 of 6).
 28. [x] Step 32 modules written (AWS 02 and AWS 01).
-29. [ ] Next modules: see "Schedule by lab step" (step 33).
+29. [x] Step 33 modules written (AWS 08 and AWS 03).
+30. [ ] Next modules: see "Schedule by lab step" (step 34).
 
 ## Progress log
 _(one line per module: module, ticket, commit hash, reviewer verdict)_
@@ -419,3 +420,5 @@ _(one line per module: module, ticket, commit hash, reviewer verdict)_
 | step 31 | FastAPI 06 - async def vs def | AWSLAB-127 | `2495555` (+ fix `115acbe`) | PASS WITH NOTES, notes fixed |
 | step 32 | AWS 02 - IAM: users, roles, policies, access keys | AWSLAB-128 | `97ece9a` (+ index `60ce72f`, fix `17a4430`) | PASS WITH NOTES, notes fixed |
 | step 32 | AWS 01 - Regions and Availability Zones | AWSLAB-129 | `be0257c` (+ fix `c601f7c`) | PASS WITH NOTES, notes fixed |
+| step 33 | AWS 08 - S3: buckets, objects, presigned URLs | AWSLAB-130 | `c2b08f9` (+ fix `a5b15dd`) | PASS WITH NOTES, notes fixed |
+| step 33 | AWS 03 - Compute: EC2, ECS, Fargate and EKS | AWSLAB-131 | `ab28403` (+ fix `a8febe9`) | PASS WITH NOTES, notes fixed |
