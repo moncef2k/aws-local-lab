@@ -1,9 +1,9 @@
 # Lab 09 — Monitoring (CloudWatch)
 
 > **AWS equivalent:** Amazon CloudWatch (metrics, dashboards, logs; alarms are mentioned, not built) — and Amazon Managed Service for Prometheus / Managed Grafana for the tools used here  ·  **Time:** ~3 h  ·  **Difficulty:** ★★★
-> **Builds on:** [Lab 08](./08-frontend-cdn.md)  ·  **Reference solution:** commits `f049902` (step 29), `1f7646f` (step 30), `fab29f2` (step 31), `b6e8bed` (step 32), `d4e7465` (step 33) on `dev`
+> **Builds on:** [Lab 08](./08-frontend-cdn.md)  ·  **Reference solution:** commits `f049902` (step 29), `1f7646f` (step 30), `fab29f2` (step 31), `b6e8bed` (step 32), `d4e7465` (step 33), `97b9075` (step 34) on `dev`
 
-> **Status:** in progress. Steps 29–33 are written. Steps 34–35 and the closing sections (5–11) come next.
+> **Status:** in progress. Steps 29–34 are written. Step 35 and the closing sections (5–11) come next.
 
 ## 1. What you will learn
 - Explain the difference between **metrics** (numbers over time) and **logs** (events as text), and what each one is for.
@@ -1228,6 +1228,218 @@ The first run of the suite ended with `02_failover: FAILED` (`only 59 of 60 requ
 - The dashboard is **configuration as code**: the JSON is in git, Grafana re-reads it every 30 s, the web page can neither edit nor delete it.
 - **Not done:** CPU and memory panels (step 34); no alert rules; a latency histogram whose smallest bucket (5 ms) is coarser than this API's real latency.
 
+### Step 34 — The second dashboard: CPU and memory of each container
+**Why:** the dashboard of step 33 says how the **application** behaves (requests, latency, errors). When something is slow, the next question is "is a **machine** short of CPU or memory?". The metrics are already there (cAdvisor, step 31, scraped by Prometheus); this step only draws them. It is the lab's **Container Insights** dashboard. And it shows the payoff of provisioning: **adding a dashboard is adding one file**. Nothing else changes: not the compose file, not Grafana's configuration. The provider of step 33 watches the folder.
+
+**The two queries, explained.** Both use the cAdvisor metrics, filtered to this project's containers with the Compose label (cAdvisor sees every container of the Docker VM, step 31):
+1. **CPU in cores:** `label_replace(sum by (name) (rate(container_cpu_usage_seconds_total{container_label_com_docker_compose_project="aws-local-lab"}[1m])), "container", "$1", "name", "aws-local-lab-(.*)")`. The metric is a **counter of CPU seconds** consumed since the container started. Its `rate()` is "CPU seconds used per second", which **is the number of cores in use**: 0.5 = half a core, 2 = two full cores. `sum by (name)` merges the series cAdvisor keeps per CPU core into one per container.
+2. **Memory:** `label_replace(sum by (name) (container_memory_working_set_bytes{...}), ...)`: a **gauge** (no `rate()`): the memory each container really holds now, in bytes; Grafana's unit `bytes` shows it as MiB.
+
+`label_replace(v, "container", "$1", "name", "aws-local-lab-(.*)")` is only cosmetics: it copies the part of the `name` label that follows `aws-local-lab-` into a new label `container`, so that the legend shows `api-1` instead of `aws-local-lab-api-1`.
+
+**Do it.** One file (plus the plan tick): `monitoring/grafana/dashboards/lab-containers.json`. Same structure as the file of step 33; this is the whole file:
+```json
+{
+  "uid": "lab-containers",
+  "title": "Lab - Containers",
+  "description": "CPU and memory of each container of the lab, from cAdvisor (steps 31 and 34).",
+  "tags": [
+    "lab"
+  ],
+  "schemaVersion": 39,
+  "editable": false,
+  "refresh": "5s",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "CPU per container (cores)",
+      "description": "rate() of the counter of CPU seconds = CPU seconds used per second = cores in use. 0.5 means half a core.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 16,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "fillOpacity": 8,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull"
+          ],
+          "sortBy": "Last *",
+          "sortDesc": true
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "label_replace(sum by (name) (rate(container_cpu_usage_seconds_total{container_label_com_docker_compose_project=\"aws-local-lab\"}[1m])), \"container\", \"$1\", \"name\", \"aws-local-lab-(.*)\")",
+          "legendFormat": "{{container}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Memory per container (working set)",
+      "description": "The memory each container really holds now (container_memory_working_set_bytes).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 16,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0,
+          "custom": {
+            "fillOpacity": 8,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull"
+          ],
+          "sortBy": "Last *",
+          "sortDesc": true
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "label_replace(sum by (name) (container_memory_working_set_bytes{container_label_com_docker_compose_project=\"aws-local-lab\"}), \"container\", \"$1\", \"name\", \"aws-local-lab-(.*)\")",
+          "legendFormat": "{{container}}",
+          "refId": "A"
+        }
+      ]
+    }
+  ]
+}
+```
+| Part | What it does | If you change or remove it |
+|---|---|---|
+| `"uid": "lab-containers"`, `"title"` | The identity of the dashboard; its address is `/d/lab-containers/...`. | |
+| `fieldConfig.defaults.unit`: `short` and `bytes` | `short` writes plain numbers (cores); `bytes` writes `94.0 MiB`, `463 MiB`. | Without a unit the memory axis would show 98,566,144. |
+| `"min": 0` | The vertical axis starts at 0, so a small change is not exaggerated. | |
+| `options.legend` with `"displayMode": "table"`, `"placement": "right"`, `"calcs": ["lastNotNull"]`, `"sortBy": "Last *"`, `"sortDesc": true` | The legend becomes a table at the right of the graph with the **last value** of each line, **biggest first**: you read the heaviest container at the top. | The default list legend does not show values, and with 12 lines it hides some. |
+| `"gridPos": {"h": 16, "w": 12, ...}` | Each panel is half the width (12 of 24 columns) and 16 rows high: tall enough for 12 legend rows. | At `h: 11` (my first try) the legend table showed only four of the twelve containers: see Troubleshooting. |
+| `legendFormat: "{{container}}"` | The legend text is the `container` label made by `label_replace`. | Without it the legend repeats the long label set. |
+
+**No restart needed.** The provider of step 33 re-reads the folder every 30 seconds, so Grafana found the new file on its own:
+```bash
+G() { docker compose exec -T grafana sh -c "$1"; }
+G "curl -s -u \"admin:\$GF_SECURITY_ADMIN_PASSWORD\" 'http://127.0.0.1:3000/api/search?type=dash-db'"     # then a few lines of Python
+```
+```text
+{'title': 'Lab - API', 'uid': 'lab-api', 'folderTitle': 'Lab'}
+{'title': 'Lab - Containers', 'uid': 'lab-containers', 'folderTitle': 'Lab'}
+```
+(I wrote the file, waited about 40 seconds, and asked: both dashboards are listed, in the folder `Lab`. The Python is the same short loop as in step 33.)
+
+**Check 1 — traffic to make the graphs move.** A quiet lab gives flat lines, so about 60 seconds of requests, ten at a time, through the load balancer to the route that reads the database (a modest load: starting `curl` processes is slow on Windows):
+```bash
+end=$(( $(date +%s) + 60 ))
+while [ $(date +%s) -lt $end ]; do
+  seq 1 100 | xargs -P 10 -I{} curl -s -o /dev/null -m 5 http://127.0.0.1:8088/notes
+done
+```
+(`seq 1 100 | xargs -P 10 -I{} curl ...` runs 100 `curl`s, 10 in parallel; the `while` repeats it until 60 s have passed. Run it from any folder.) Then the two panel queries, asked through Grafana (same `Q` helper as in step 33), right after the load:
+```text
+panel 1 (CPU, cores):
+   {'container': 'api-1', 'name': 'aws-local-lab-api-1'} => 0.0814
+   {'container': 'api-2', 'name': 'aws-local-lab-api-2'} => 0.08695
+   {'container': 'api-3', 'name': 'aws-local-lab-api-3'} => 0.06835
+   {'container': 'cadvisor-1', 'name': 'aws-local-lab-cadvisor-1'} => 0.01212
+   {'container': 'frontend-1', 'name': 'aws-local-lab-frontend-1'} => 0.00261
+   {'container': 'grafana-1', 'name': 'aws-local-lab-grafana-1'} => 0.02465
+   {'container': 'lb-1', 'name': 'aws-local-lab-lb-1'} => 0.02671
+   {'container': 'postgres-1', 'name': 'aws-local-lab-postgres-1'} => 0.02653
+   {'container': 'prometheus-1', 'name': 'aws-local-lab-prometheus-1'} => 0.01468
+   {'container': 'redis-1', 'name': 'aws-local-lab-redis-1'} => 0.00406
+   {'container': 's3-1', 'name': 'aws-local-lab-s3-1'} => 0.00654
+   {'container': 'worker-1', 'name': 'aws-local-lab-worker-1'} => 0.00018
+panel 2 (memory, MiB):
+   {'container': 'api-1', 'name': 'aws-local-lab-api-1'} => 94.02734
+   {'container': 'api-2', 'name': 'aws-local-lab-api-2'} => 94.00391
+   {'container': 'api-3', 'name': 'aws-local-lab-api-3'} => 93.90625
+   {'container': 'cadvisor-1', 'name': 'aws-local-lab-cadvisor-1'} => 22.91406
+   {'container': 'frontend-1', 'name': 'aws-local-lab-frontend-1'} => 13.44922
+   {'container': 'grafana-1', 'name': 'aws-local-lab-grafana-1'} => 332.42969
+   {'container': 'lb-1', 'name': 'aws-local-lab-lb-1'} => 15.01562
+   {'container': 'postgres-1', 'name': 'aws-local-lab-postgres-1'} => 29.78516
+   {'container': 'prometheus-1', 'name': 'aws-local-lab-prometheus-1'} => 82.53516
+   {'container': 'redis-1', 'name': 'aws-local-lab-redis-1'} => 3.92969
+   {'container': 's3-1', 'name': 'aws-local-lab-s3-1'} => 150.75781
+   {'container': 'worker-1', 'name': 'aws-local-lab-worker-1'} => 50.99609
+```
+(For the second one I divided the query by 1024 twice, to print MiB.) **What each says:** the three API replicas are the busiest during the load, at **0.07 to 0.09 cores** each (a few percent of a processor), with the load balancer and the database next; the worker, with nothing to do, uses 0.0002. In memory, the three API replicas hold **94 MiB** each (the Python process with FastAPI and the libraries), the object store 151 MiB, Prometheus 83 MiB, Redis only 4 MiB, and **Grafana 332 MiB, the heaviest**.
+
+**Check 2 — the step's check: the panels are populated (screenshot).** The dashboard in a real browser, logged in as `admin` (the one-off script of step 32, pointed at `/d/lab-containers/lab-containers?orgId=1&from=now-6m&to=now&kiosk`):
+
+![The Lab - Containers dashboard: CPU per container in cores, with a peak of about 0.09 cores on the three api containers during the load, and memory per container, Grafana the largest at about 460 MiB, then s3 and the api containers at about 94 MiB; each panel has a legend table sorted by value](./images/lab-09/step-34-containers.png)
+
+The **CPU** panel is quiet (about 0.02 to 0.03 cores for the API replicas, health checks and scrapes only), then **peaks at 0.09 cores** when the load arrives and falls back. The **memory** panel is flat for every container except one line: **Grafana grows from about 200 MiB to 463 MiB** in the six minutes shown, in steps. It is probably my own browser sessions (the screenshot scripts log in and open dashboards), but I did not verify it or investigate the growth; it is a good example of what this dashboard is for: **you notice what you did not expect**.
+
+**Regression check — the whole suite:**
+```bash
+make test
+```
+```text
+02_failover: all checks passed
+02_load_balancing: all checks passed
+03_network_isolation: all checks passed
+04_persistence: all checks passed
+05_cache: all checks passed
+06_storage: all checks passed
+07_async: all checks passed
+```
+(The summaries only; the exit code of `make` was 0 on this run.)
+
+**What just happened:**
+- A **second dashboard** appeared by adding **one file**: provisioning makes dashboards cheap, reviewable and identical on every machine.
+- The lab can now tell **application symptoms** (step 33: errors, latency) from **resource symptoms** (step 34: CPU, memory), the two views an operator alternates between.
+- You also saw a limit of the data: the numbers are **per container**, for the **whole Docker VM**, with no CPU or memory **limit** to compare them with (the containers have none, see [AWS 03](../courses/aws/03-compute.md)). On ECS the same panel would draw the **utilisation as a percentage of the task's size**.
+- **Not done:** alert rules (a CloudWatch alarm would fire on "memory above 80 % of the limit"); network panels (cAdvisor already exports `container_network_*`, an exercise); log panels (step 35).
+
 ## 5–11. To be completed at the end of Lab 09
 Verify, Troubleshooting, Going to real AWS, Clean up, Check your understanding, Exercises and Further reading are written when the lab ends (step 35). The problems met so far:
 
@@ -1253,4 +1465,7 @@ Verify, Troubleshooting, Going to real AWS, Clean up, Check your understanding, 
 | `DELETE /api/dashboards/uid/lab-api` answers `400` | The dashboard is provisioned: Grafana does not delete provisioned dashboards through its API. | Expected. To remove it for good, delete its file; with `disableDeletion: true` it then stays in the database, with `false` Grafana deletes it at the next reload (documented behaviour, not tested here). |
 | The error-rate panel shows "No data" while nothing fails (reasoning: not tested here) | With no 5xx answer at all there is no series to divide: the numerator is empty. | The query ends the numerator with `or vector(0)`, which makes it `0`. |
 | The first version of the dashboard file had 247 lines (four panels, extra options) | Too big for one step. | Slimmed down to the three panels of the plan (129 lines); the status-code panel is an exercise. |
+| In the CPU or memory panel the legend table shows only 4 of the 12 containers | The panel is too short for the table: the legend scrolls inside it. (First version: panels 11 rows high, legend below the graph.) | Make the panels taller (`"h": 16`) and put the legend at the right, sorted by the last value (`"sortBy"`, `"sortDesc"`). |
+| A new dashboard file does not appear at once | The provider re-reads the folder every 30 s (`updateIntervalSeconds`). | Wait up to 30 s (it appeared within about 40 s here), or restart Grafana. |
+| The memory of the Grafana container keeps growing (about 200 to 463 MiB in six minutes) | Not investigated. Probably the browser sessions opened by the screenshot scripts; Grafana also caches data. | Watch it on the panel; restart Grafana if it matters (`docker compose restart grafana`). |
 | `02_failover` fails with `59 of 60` in `make test` | The known intermittent failure of Lab 02 (unrelated to the metrics). | Run it again: `bash tests/02_failover.sh`. |
