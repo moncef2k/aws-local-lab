@@ -140,14 +140,15 @@ docker stop sqs-redis; docker network rm sqs-net
 
 **In the lab itself**, the two lists read in the lab's Redis (the password comes from the container's environment):
 ```bash
-docker compose exec -T redis sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli llen queue:jobs'
-docker compose exec -T redis sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli llen queue:processing'
+for k in queue:jobs queue:processing; do
+  printf '%s -> ' "$k"; docker compose exec -T redis sh -c "REDISCLI_AUTH=\"\$REDIS_PASSWORD\" redis-cli llen $k" | tr -d '\r'
+done
 ```
 ```text
 queue:jobs -> 0
 queue:processing -> 0
 ```
-(`LLEN` is the length of a list; the `queue:... -> ` labels are added by my loop.) Both are empty when the worker is idle: nothing waits, nothing is half-handled. An id that stays in `queue:processing` for long means a stuck or dead worker.
+(`LLEN` is the length of a list; `printf` writes the label before each answer, and `tr -d '\r'` removes the carriage return.) Both are empty when the worker is idle: nothing waits, nothing is half-handled. An id that stays in `queue:processing` for long means a stuck or dead worker.
 
 ## What if…?
 **…handling a message takes longer than the visibility timeout?** Step 2 of the experiment shows the rule that matters: after the timeout the message becomes visible **whatever the first consumer is doing**. If a job needs 60 s and the timeout is 30 s, a second consumer receives the same message while the first is still working: **two workers, one job**. On SQS the cure is a visibility timeout longer than the longest job, or extending it from the consumer while it works. The lab avoids the question in a crude way: its recovery runs only when a worker **starts**, never by a clock, at the price of leaving a crashed job stuck in `queue:processing` until then. (This follows from step 2; it is not a separate experiment.)
