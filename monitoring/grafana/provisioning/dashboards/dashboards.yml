@@ -5,7 +5,7 @@ providers:
   - name: lab
     folder: Lab                  # the folder of the dashboards in Grafana's menu
     type: file
-    disableDeletion: true        # the web page cannot delete these dashboards
+    disableDeletion: true        # if a file is removed, keep its dashboard in Grafana
     allowUiUpdates: false        # nor save changes to them: the files are the source of truth
     updateIntervalSeconds: 30    # re-read the folder this often
     options:
