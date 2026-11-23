@@ -1,9 +1,9 @@
 # Lab 09 — Monitoring (CloudWatch)
 
 > **AWS equivalent:** Amazon CloudWatch (metrics, dashboards, logs; alarms are mentioned, not built) — and Amazon Managed Service for Prometheus / Managed Grafana for the tools used here  ·  **Time:** ~3 h  ·  **Difficulty:** ★★★
-> **Builds on:** [Lab 08](./08-frontend-cdn.md)  ·  **Reference solution:** commits `f049902` (step 29), `1f7646f` (step 30), `fab29f2` (step 31) on `dev`
+> **Builds on:** [Lab 08](./08-frontend-cdn.md)  ·  **Reference solution:** commits `f049902` (step 29), `1f7646f` (step 30), `fab29f2` (step 31), `b6e8bed` (step 32) on `dev`
 
-> **Status:** in progress. Steps 29–31 are written. Steps 32–35 and the closing sections (5–11) come next.
+> **Status:** in progress. Steps 29–32 are written. Steps 33–35 and the closing sections (5–11) come next.
 
 ## 1. What you will learn
 - Explain the difference between **metrics** (numbers over time) and **logs** (events as text), and what each one is for.
@@ -667,6 +667,210 @@ I could not find the cause of the single failure. At the moment I looked, every 
 - The cost was kept low on purpose: only what we plot (CPU, memory, network), only Docker containers, two labels instead of fifteen, one read every 10 s.
 - **Not done / to know:** cAdvisor reads a **virtual machine's** kernel on Docker Desktop, so on Linux the same configuration reads your real host. It needs wide read access to the host's folders (`/`, `/sys`, `/var/lib/docker`), the reason such an agent runs on the private network only and is never published. No alerts yet, and no limits on the containers (`mem_limit`, `cpus`), so "usage" cannot yet be compared to a ceiling.
 
+### Step 32 — Grafana, with the Prometheus datasource already in place
+**Why:** Prometheus stores numbers and answers queries, but its own page is a workbench, not a dashboard. **Grafana** is the program that **draws**: you give it a *datasource* (where numbers come from) and *dashboards* (which graphs to draw), and it asks the datasource, live, each time a page is open. It is the lab's stand-in for **CloudWatch Dashboards**, or for **Amazon Managed Grafana** if you already use Grafana. Two points matter more than the web page itself:
+1. **Grafana stores no metrics.** Its database holds users, preferences and dashboards; the numbers stay in Prometheus. Remove Grafana and nothing measured is lost.
+2. **Provisioning**: instead of clicking "Add data source" in the web page (which nobody can reproduce), the datasource is described in a **file** that Grafana reads at start. A re-created Grafana gets exactly the same configuration, and step 33 will do the same for the dashboards. This is *configuration as code*, the idea behind CloudFormation and Terraform.
+
+**Do it.** Four files, plus one line in your own `.env`.
+
+1. `.env.example` (and **your own** `.env`): the password of Grafana's `admin` user. It follows the rule of the other passwords: **no default**, so a missing value stops Compose with a clear message, and the real value lives only in `.env`, which is never committed:
+   ```text
+   GRAFANA_ADMIN_PASSWORD=change-me-local-only
+   ```
+   In `.env` use a local value of your own (never a real password). With a `!` prefix in the Claude Code prompt, or in any terminal, append it without opening the file: `echo 'GRAFANA_ADMIN_PASSWORD=your-local-value' >> .env` (`>>` appends; a single `>` would erase the file). **Choose it before the first start**: Grafana stores the password in its database the first time it starts, and later changes of the variable do not change it (Troubleshooting).
+
+2. `docker-compose.yml`: a `grafana` service and its volume; the load balancer waits for it:
+   ```yaml
+     lb:
+       # ...
+       depends_on:
+         # ...
+         grafana:
+           condition: service_healthy
+
+     # (new service)
+     grafana:
+       image: grafana/grafana:13.1.10
+       environment:
+         GF_SECURITY_ADMIN_USER: admin
+         # No default on purpose (like the other passwords): a missing value stops "docker compose".
+         # Grafana only reads it when it creates its database (first start): changing it later in .env
+         # does not change the password stored in the grafanadata volume.
+         GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env (see .env.example)}
+         GF_USERS_ALLOW_SIGN_UP: "false"
+         # No phone-home: no usage report, no update check.
+         GF_ANALYTICS_REPORTING_ENABLED: "false"
+         GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+         # The address people type; used in the links Grafana builds. Add the port if LB_HOST_PORT is not 80.
+         GF_SERVER_ROOT_URL: http://grafana.localhost:${LB_HOST_PORT:-80}/
+       volumes:
+         - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+         - grafanadata:/var/lib/grafana
+       networks:
+         - private
+       healthcheck:
+         test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+         interval: 10s
+         timeout: 3s
+         retries: 5
+         start_period: 20s
+
+   volumes:
+     # ...
+     grafanadata:
+   ```
+   | Line | What it does | If you change or remove it |
+   |---|---|---|
+   | `image: grafana/grafana:13.1.10` | Pinned version of the official image. | `latest` would change under you. |
+   | `GF_SECURITY_ADMIN_USER` / `GF_SECURITY_ADMIN_PASSWORD` | Grafana reads any setting from an environment variable named `GF_<SECTION>_<KEY>`. These two create the administrator at first start. `${GRAFANA_ADMIN_PASSWORD:?...}` takes the value from `.env` and **refuses to start** if it is missing. | A password written in this file would be committed to git: never. |
+   | `GF_USERS_ALLOW_SIGN_UP: "false"` | Nobody can create an account from the login page. | Default is already off for most setups; it is explicit here. |
+   | `GF_ANALYTICS_*` | No usage reports and no update check sent to Grafana Labs. | Left on, the container tries to contact the Internet. |
+   | `GF_SERVER_ROOT_URL` | The address a person types. Grafana uses it in the links it builds (login redirects, shared links). | Wrong host or port: links and redirects lead to a wrong address. |
+   | `./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro` | The provisioning folder, read-only: Grafana reads `datasources/*.yml` at start. | Without it you must create the datasource by hand after each re-creation. |
+   | `grafanadata:/var/lib/grafana` | Grafana's database lives in a named volume, so users and dashboards survive a restart. | Without it everything Grafana stores is lost at each re-creation (the provisioned parts come back anyway). |
+   | `networks: - private` | Private network only, like Prometheus: no published port. It can reach `prometheus:9090`. | |
+   | `healthcheck` on `/api/health` | Grafana's own "alive and its database works" URL. | |
+
+3. `monitoring/grafana/provisioning/datasources/prometheus.yml`: the datasource:
+   ```yaml
+   # Grafana reads this folder at start and creates what it describes ("provisioning"): the datasource
+   # exists without anyone clicking in the web page, and a re-created Grafana gets it back.
+   apiVersion: 1
+
+   datasources:
+     - name: Prometheus
+       uid: prometheus              # a fixed id: dashboards (steps 33 and 34) refer to the datasource by it
+       type: prometheus
+       access: proxy                # the Grafana SERVER calls Prometheus (the browser never does)
+       url: http://prometheus:9090  # the Docker DNS name of the Prometheus container, private network
+       isDefault: true
+       editable: false              # the web page cannot change it: the file is the source of truth
+       jsonData:
+         timeInterval: 5s           # the scrape interval of prometheus.yml, so rate() windows make sense
+   ```
+   | Line | What it does | If you change or remove it |
+   |---|---|---|
+   | `apiVersion: 1` | The version of the provisioning file format. | |
+   | `uid: prometheus` | A **fixed identifier**. Dashboards refer to a datasource by it, so a re-created Grafana keeps them working. Without it Grafana invents a random one. | A dashboard that names an unknown `uid` shows "datasource not found". |
+   | `type: prometheus` | Which kind of datasource (which query editor and API to use). | |
+   | `access: proxy` | The Grafana **server** sends the queries to Prometheus; the browser only talks to Grafana. | `direct` would make the browser call `http://prometheus:9090`, a name it cannot resolve (Prometheus is on a private network). |
+   | `url: http://prometheus:9090` | Where Prometheus is: its Docker DNS name and port, resolved inside the private network. | A wrong name: the datasource test fails with a connection error. |
+   | `isDefault: true` | The datasource used when a panel does not name one. | |
+   | `editable: false` | The web page cannot modify it ("Provisioned data source"): the file is the only source of truth. | `true` lets someone change it by hand, and the change is lost or overwritten at the next start. |
+   | `timeInterval: 5s` | Tells Grafana the data points are 5 s apart (the scrape interval of step 30), so it picks sensible `rate()` windows. | |
+
+4. `lb/nginx.conf`: the host name `grafana.localhost`, in the same style as `prometheus.localhost` (step 30):
+   ```nginx
+       # The dashboards, same trick: Grafana has no published port, the load balancer is the door.
+       upstream grafana {
+           zone grafana 64k;
+           resolver 127.0.0.11 valid=5s;
+           server grafana:3000 resolve;
+       }
+
+       # Requests for the host name grafana.localhost show Grafana.
+       server {
+           listen 80;
+           server_name grafana.localhost;
+
+           location / {
+               proxy_pass http://grafana;
+               proxy_set_header Host $host;
+           }
+
+           # Grafana Live (a few live-updating features) uses a WebSocket, which needs these two headers.
+           location /api/live/ {
+               proxy_pass http://grafana;
+               proxy_http_version 1.1;
+               proxy_set_header Upgrade $http_upgrade;
+               proxy_set_header Connection "upgrade";
+               proxy_set_header Host $host;
+           }
+       }
+   ```
+   The second `location` is for **WebSockets** (a connection that stays open and lets Grafana push live updates): the two `Upgrade`/`Connection` headers are what a proxy must pass for the connection to be "upgraded" from HTTP.
+
+**Start it.** `docker compose up -d --wait grafana` creates the container (the `lb` container is not re-created because only its mounted `nginx.conf` changed, so reload it):
+```bash
+docker compose up -d --wait grafana
+docker compose exec -T lb nginx -t
+docker compose exec -T lb nginx -s reload
+docker compose ps grafana --format '{{.Name}} {{.Status}} {{.Ports}}'
+```
+```text
+ Container aws-local-lab-grafana-1 Starting
+ Container aws-local-lab-grafana-1 Started
+ Container aws-local-lab-grafana-1 Waiting
+ Container aws-local-lab-grafana-1 Healthy
+nginx: configuration file /etc/nginx/nginx.conf test is successful
+aws-local-lab-grafana-1 Up 14 seconds (healthy)
+```
+(The last lines of each command. Before the variable was in `.env`, **every** `docker compose` command stopped with: `error while interpolating services.grafana.environment.GF_SECURITY_ADMIN_PASSWORD: required variable GRAFANA_ADMIN_PASSWORD is missing a value: set GRAFANA_ADMIN_PASSWORD in .env (see .env.example)`. That is the "no default" rule at work.) `docker compose ps grafana --format '{{.Ports}}'` shows `3000/tcp` only: the port exists inside the container, nothing is published on your machine.
+
+**Check 1 — the step's check: login works.** How to test a login **without writing the password anywhere**: the password is already in the container's own environment, so the test runs *inside* the Grafana container and reads it there; it is never typed, printed or saved. The requests go **through the load balancer** with the `Host` header of `grafana.localhost`, the same routing a browser uses. `G` is a shell function that runs a command in the container:
+```bash
+G() { docker compose exec -T grafana sh -c "$1"; }
+G "curl -s -H 'Host: grafana.localhost' http://lb/api/health"
+G "curl -s -o /dev/null -w '  GET /login -> HTTP %{http_code}\n' -H 'Host: grafana.localhost' http://lb/login"
+G "curl -s -o /dev/null -w '  no credentials  -> HTTP %{http_code}\n' -H 'Host: grafana.localhost' http://lb/api/datasources"
+G "curl -s -o /dev/null -w '  wrong password  -> HTTP %{http_code}\n' -u admin:wrong-password -H 'Host: grafana.localhost' http://lb/api/datasources"
+G "curl -s -o /dev/null -w '  right password  -> HTTP %{http_code}\n' -u \"admin:\$GF_SECURITY_ADMIN_PASSWORD\" -H 'Host: grafana.localhost' http://lb/api/datasources"
+```
+```text
+{
+  "database": "ok",
+  "version": "13.1.10",
+  "commit": "e73817f6c01fdd37962487f49792f3cbfd1d15a5"
+}
+  GET /login -> HTTP 200
+  no credentials  -> HTTP 401
+  wrong password  -> HTTP 401
+  right password  -> HTTP 200
+```
+(`-u user:password` is HTTP "basic" authentication; `\$GF_SECURITY_ADMIN_PASSWORD` is expanded by the shell **inside the container**.) **What it shows:** Grafana runs (`version 13.1.10`, its database `ok`), the login page is served through the load balancer, and the API **refuses** a request with no credentials or a wrong password (`401`) and **accepts** the right one (`200`). In a browser, open `http://grafana.localhost:8088/` (browsers such as Chrome resolve `*.localhost` to your machine; use your own `LB_HOST_PORT`), log in as `admin` with the password of your `.env`.
+
+**Check 2 — the datasource exists, was provisioned, and is green.** Still inside the container:
+```bash
+G "curl -s -u \"admin:\$GF_SECURITY_ADMIN_PASSWORD\" http://127.0.0.1:3000/api/datasources"        # then Python prints some fields
+G "curl -s -u \"admin:\$GF_SECURITY_ADMIN_PASSWORD\" http://127.0.0.1:3000/api/datasources/uid/prometheus/health"
+G "curl -s -u \"admin:\$GF_SECURITY_ADMIN_PASSWORD\" 'http://127.0.0.1:3000/api/datasources/proxy/uid/prometheus/api/v1/query?query=count(up==1)'"
+```
+```text
+{'name': 'Prometheus', 'uid': 'prometheus', 'type': 'prometheus', 'url': 'http://prometheus:9090', 'access': 'proxy', 'isDefault': True, 'readOnly': True}
+{"details":{"application":"Prometheus","features":{"rulerApiEnabled":false}},"message":"Successfully queried the Prometheus API.","status":"OK"}
+  status: success | count(up == 1) = 5
+```
+(The first answer is filtered to a few fields by a line of Python; the third is also read by Python: `status` and the value.) **What it shows:** the datasource nobody created by hand is there, with the `uid` of the file and `readOnly: True` (provisioned). Its **health check** answers `"status":"OK"` and `Successfully queried the Prometheus API`: the green tick. And a **real query** sent through Grafana's proxy (`count(up == 1)`) returns **5**: the five healthy targets of Prometheus (3 API replicas, cAdvisor, Prometheus itself) are visible from Grafana.
+
+**Check 3 — what a person sees (screenshots).** A browser (Chromium in the pinned Playwright container) logged in as `admin` and opened the datasource page `/connections/datasources/edit/prometheus`. The password was passed to the browser container through an environment variable read from the Grafana container, not typed or shown, and does not appear in the pictures. (This login needs a few more lines than `scripts/screenshot.sh` offers, so the script used was a one-off, not added to the repository.) First the top of the page: a banner **"Provisioned data source: this data source was added by config and cannot be modified using the UI"**, and the URL `http://prometheus:9090` from our file:
+
+![Grafana's page for the Prometheus datasource: a "Provisioned data source" banner and the URL http://prometheus:9090](./images/lab-09/step-32-datasource.png)
+
+Then after pressing **Test**: the green box **"Successfully queried the Prometheus API"**:
+
+![The same page after the Test button: a green box saying "Successfully queried the Prometheus API"](./images/lab-09/step-32-test-ok.png)
+
+**Regression check — the whole suite:**
+```bash
+make test
+```
+```text
+02_failover: all checks passed
+02_load_balancing: all checks passed
+03_network_isolation: all checks passed
+04_persistence: all checks passed
+05_cache: all checks passed
+06_storage: all checks passed
+07_async: all checks passed
+```
+(The summaries only; the exit code of `make` was 0.)
+
+**What just happened:**
+- A fourth service of the monitoring stack joined: **Grafana**, behind the load balancer under its own host name, **on the private network with no published port**, protected by a password that comes from `.env`.
+- The datasource is **provisioned**: it exists because a file says so, is read-only in the web page, and would come back identically after `docker compose down -v` and `up`. Dashboards (steps 33 and 34) will use the same mechanism.
+- **Not done:** no dashboards yet; no alerting; one administrator account only. The password protects the login page, but traffic to `grafana.localhost` is plain HTTP (the HTTPS listener of step 28 applies to the default host only), acceptable on `127.0.0.1`, not for anything beyond it.
+
 ## 5–11. To be completed at the end of Lab 09
 Verify, Troubleshooting, Going to real AWS, Clean up, Check your understanding, Exercises and Further reading are written when the lab ends (step 35). The problems met so far:
 
@@ -684,4 +888,7 @@ Verify, Troubleshooting, Going to real AWS, Clean up, Check your understanding, 
 | `docker compose kill -s HUP prometheus` prints `Killing` / `Killed` | Compose's word for sending a signal. Prometheus keeps running and reloads its configuration (see its log: `Loading configuration file`). | Nothing to fix. `docker compose restart prometheus` also works, but restarts the process. |
 | Prometheus log at the first start: `Error refreshing DNS targets ... could not resolve "api"` | Prometheus started before the `api` replicas were reachable by name. It retries every `refresh_interval` and the targets appear once DNS answers. | Wait a few seconds. Compose could also make Prometheus depend on `api`. |
 | `make test` ends with `07_async: FAILED` once (job status `none`), then passes alone and on a second run | Not found. Seen once right after the whole stack had been re-created; this lab's first requests after a restart are known to be fragile. | Run `make test` again; if it returns, look at `docker compose logs api worker redis` right away. |
+| Every `docker compose ...` command stops with `required variable GRAFANA_ADMIN_PASSWORD is missing a value` | The compose file demands the variable (no default on purpose) and `.env` does not have it yet. Compose reads it for **every** command, even `ps`. | Add `GRAFANA_ADMIN_PASSWORD=<your local value>` to `.env` (see `.env.example`). |
+| After changing `GRAFANA_ADMIN_PASSWORD` in `.env`, the old password still works and the new one does not | Grafana reads the variable only when it creates its database, at the first start; the password is then stored in the `grafanadata` volume. (From Grafana's documentation; not tested here.) | Change it in Grafana's profile page, or delete the volume (`docker compose down`, `docker volume rm aws-local-lab_grafanadata`) to start from the variable again: this loses what Grafana stored by hand. |
+| In a screenshot of the datasource page the green "Successfully queried" box is cut off at the bottom | The page is long and the result appears below the visible part, after pressing Test. | Scroll the box into view before the picture (`scroll_into_view_if_needed()`), as done for `step-32-test-ok.png`. |
 | `02_failover` fails with `59 of 60` in `make test` | The known intermittent failure of Lab 02 (unrelated to the metrics). | Run it again: `bash tests/02_failover.sh`. |
