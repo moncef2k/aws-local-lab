@@ -181,6 +181,8 @@ services:
       GF_SERVER_ROOT_URL: http://grafana.localhost:${LB_HOST_PORT:-80}/
     volumes:
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      # The dashboards themselves (JSON files); the provider in provisioning/dashboards/ points here.
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafanadata:/var/lib/grafana
     networks:
       - private

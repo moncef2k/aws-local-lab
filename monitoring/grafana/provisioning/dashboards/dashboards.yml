@@ -1,0 +1,12 @@
+# Tells Grafana to load every dashboard file of a folder, at start and every 30 seconds after.
+apiVersion: 1
+
+providers:
+  - name: lab
+    folder: Lab                  # the folder of the dashboards in Grafana's menu
+    type: file
+    disableDeletion: true        # the web page cannot delete these dashboards
+    allowUiUpdates: false        # nor save changes to them: the files are the source of truth
+    updateIntervalSeconds: 30    # re-read the folder this often
+    options:
+      path: /var/lib/grafana/dashboards   # inside the container: the folder mounted in docker-compose.yml
