@@ -1357,9 +1357,9 @@ The first run of the suite ended with `02_failover: FAILED` (`only 59 of 60 requ
 ```
 | Part | What it does | If you change or remove it |
 |---|---|---|
-| `"uid": "lab-containers"`, `"title"` | The identity of the dashboard; its address is `/d/lab-containers/...`. | |
+| `"uid": "lab-containers"`, `"title"` | The identity of the dashboard; its address is `/d/lab-containers/...`. | A different uid changes the address and any link to it; the title is only the name in the menu. |
 | `fieldConfig.defaults.unit`: `short` and `bytes` | `short` writes plain numbers (cores); `bytes` writes `94.0 MiB`, `463 MiB`. | Without a unit the memory axis would show 98,566,144. |
-| `"min": 0` | The vertical axis starts at 0, so a small change is not exaggerated. | |
+| `"min": 0` | The vertical axis starts at 0, so a small change is not exaggerated. | Without it Grafana may start the axis near the lowest value and a 0.02-core wobble would look like a spike. |
 | `options.legend` with `"displayMode": "table"`, `"placement": "right"`, `"calcs": ["lastNotNull"]`, `"sortBy": "Last *"`, `"sortDesc": true` | The legend becomes a table at the right of the graph with the **last value** of each line, **biggest first**: you read the heaviest container at the top. | The default list legend does not show values, and with 12 lines it hides some. |
 | `"gridPos": {"h": 16, "w": 12, ...}` | Each panel is half the width (12 of 24 columns) and 16 rows high: tall enough for 12 legend rows. | At `h: 11` (my first try) the legend table showed only four of the twelve containers: see Troubleshooting. |
 | `legendFormat: "{{container}}"` | The legend text is the `container` label made by `label_replace`. | Without it the legend repeats the long label set. |
@@ -1382,7 +1382,12 @@ while [ $(date +%s) -lt $end ]; do
   seq 1 100 | xargs -P 10 -I{} curl -s -o /dev/null -m 5 http://127.0.0.1:8088/notes
 done
 ```
-(`seq 1 100 | xargs -P 10 -I{} curl ...` runs 100 `curl`s, 10 in parallel; the `while` repeats it until 60 s have passed. Run it from any folder.) Then the two panel queries, asked through Grafana (same `Q` helper as in step 33), right after the load:
+(`seq 1 100 | xargs -P 10 -I{} curl ...` runs 100 `curl`s, 10 in parallel; the `while` repeats it until 60 s have passed. Run it from any folder.) Right after the load, the two panel queries, asked through Grafana's datasource proxy: `Q` is the helper defined in step 33 (it uses the `G` helper of step 33's Check 1), and the project label is put in a variable to keep the lines short:
+```bash
+P='container_label_com_docker_compose_project="aws-local-lab"'
+Q "label_replace(sum by (name) (rate(container_cpu_usage_seconds_total{$P}[1m])), \"container\", \"\$1\", \"name\", \"aws-local-lab-(.*)\")"
+Q "label_replace(sum by (name) (container_memory_working_set_bytes{$P}), \"container\", \"\$1\", \"name\", \"aws-local-lab-(.*)\") / 1024 / 1024"
+```
 ```text
 panel 1 (CPU, cores):
    {'container': 'api-1', 'name': 'aws-local-lab-api-1'} => 0.0814
