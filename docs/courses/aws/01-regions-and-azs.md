@@ -26,6 +26,10 @@
 | **Endpoint** | The network address of a service in a Region: `s3.eu-west-3.amazonaws.com`. The Region is part of the name. |
 | **Multi-AZ** | A setup with copies in two or more AZs (for example an RDS database with a standby copy in another AZ). |
 | **Replica** | One of several identical copies of a program. In this lab: the three `api` containers. |
+| **EC2, EBS, RDS** | **EC2**: virtual machines. **EBS**: the virtual disks attached to them. **RDS**: managed relational databases (Postgres, MySQL...). |
+| **ALB** (Application Load Balancer) | Spreads incoming web requests over several servers and stops sending to a broken one. |
+| **Auto Scaling** | Starts or stops copies of a server automatically, to follow the load or to replace a failed one. |
+| **CDN / DNS** | **CDN**: a network that keeps copies of files close to users (CloudFront). **DNS**: the system that turns names into addresses (Route 53). |
 
 ## The idea
 **Everyday analogy.** A bank with branches. A **Region** is a *city*; an **Availability Zone** is a *branch in a different district* of that city, with its own building, electricity and generator. If one branch loses power, the others carry on, and customers walk a few minutes to another. Two cities (two Regions) are separate banks of the same company: an earthquake in one does not touch the other, but moving money between them takes longer and is something you have to arrange. A **kiosk in a shopping mall** that only prints statements is an **edge location**: close to everyone, but not a place where accounts are kept.
@@ -107,7 +111,7 @@ Nothing here touches AWS. The lab runs on **one Docker engine, on one machine**:
 
 ```bash
 docker info --format '  one Docker engine: {{.OperatingSystem}}, {{.NCPU}} CPUs, {{.Name}}'
-docker compose ps --format '{{.Name}}' | wc -l
+docker compose ps --format '{{.Name}}' | wc -l | sed 's/^ */  containers in the lab: /'
 # an instance fails: one replica stopped, six requests
 docker stop aws-local-lab-api-2 >/dev/null; sleep 2
 for i in 1 2 3 4 5 6; do curl -s -o /dev/null -w '%{http_code} ' http://127.0.0.1:8088/health; done; echo
@@ -126,7 +130,7 @@ curl -s -o /dev/null -w 'after starting them again: HTTP %{http_code}\n' http://
  Container aws-local-lab-api-2 Healthy 
 after starting them again: HTTP 200
 ```
-(`containers in the lab: 12` is the count with a label added by my script; `Container ... Healthy` is the last line of `docker compose up -d --wait`.) **How to read it:**
+(The `sed` only adds a label in front of the count, 12 at that moment; `Container ... Healthy` is the last line of `docker compose up -d --wait`. The number changes as the lab grows: each new step may add a container.) **How to read it:**
 - **One engine, 12 containers.** All of them share one machine: the same power, the same disk, the same network card. That is **one failure domain**, however many containers it holds.
 - **Losing one replica is harmless**: six requests, six `200`. The load balancer sent everything to the two replicas left. This is **instance-level** redundancy, which is what the three replicas of [Lab 02](../../labs/02-load-balancing.md) give.
 - **Losing every replica at once** gives six `502 Bad Gateway`: the load balancer is alive, but nothing is behind it. This stands for **the failure of the zone** they all live in. Three replicas are not "high availability" if they share a failure domain: that is why real deployments place replicas **in different AZs**.
