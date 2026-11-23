@@ -12,7 +12,7 @@ and links to the official documentation.
 |---|---|---|---|
 | 01 | [Regions and Availability Zones](./01-regions-and-azs.md) | ✅ written | (not simulated) |
 | 02 | [IAM: users, roles, policies, access keys](./02-iam.md) | ✅ written | fake credentials (Lab 06) |
-| 03 | Compute: EC2, ECS, Fargate and EKS | ⬜ planned | Docker, then k3d |
+| 03 | [Compute: EC2, ECS, Fargate and EKS](./03-compute.md) | ✅ written | Docker, then k3d |
 | 04 | [VPC: subnets, route tables, gateways](./04-vpc.md) | ✅ written | `public` / `private` Docker networks (Lab 03) |
 | 05 | ELB: ALB, target groups, health checks | ⬜ planned | Nginx (Lab 02) |
 | 06 | [RDS: managed databases](./06-rds.md) | ✅ written | Postgres container (Lab 04) |
