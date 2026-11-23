@@ -29,6 +29,10 @@
 | **Service (ECS)** | "Keep N tasks of this definition running, behind this load balancer." Replaces a task that dies. |
 | **Kubernetes / EKS** | Kubernetes is an open-source orchestrator; **EKS** is AWS's managed Kubernetes (AWS runs the control plane, you run or rent the worker nodes). |
 | **Lambda** | Runs a **function** in response to an event, for up to 15 minutes, billed per request and per millisecond of use. |
+| **Kernel** | The core of the operating system: it runs the processes, manages memory and the network. All containers of a host use the same one. |
+| **Namespaces and cgroups** | Two kernel features that build a container: **namespaces** give a process its own view (its own files, network, process list); **cgroups** limit and count what it uses (CPU, memory). |
+| **Swap** | Disk space used as extra, much slower memory when RAM is full. |
+| **ALB, VPC, Region** | **ALB**: the load balancer of [Lab 02](../../labs/02-load-balancing.md). **VPC**: your private network in AWS ([AWS 04](./04-vpc.md)). **Region**: a geographic area of AWS ([AWS 01](./01-regions-and-azs.md)). |
 | **OOM kill** | *Out of memory kill*: the kernel stops a process (exit code 137) because its container tried to use more memory than its limit. |
 
 ## The idea
@@ -59,7 +63,7 @@ flowchart TB
   end
 ```
 
-**How a limit is enforced.** The kernel keeps, for every container, a **cgroup** (control group, [Lab 09, step 31](../../labs/09-monitoring.md)) with two ceilings: **memory** (a number of bytes: beyond it the kernel kills a process of the group) and **CPU** (a *quota* of microseconds of CPU time in each *period*: 50,000 out of 100,000 means half a CPU, and the process is **paused** for the rest of each period). ECS and Fargate set exactly these two numbers from the `cpu` and `memory` of your task definition. That is why a task definition **must** state them: they are both the reservation and the cap.
+**How a limit is enforced.** The kernel keeps, for every container, a **cgroup** (control group, [Lab 09, step 31](../../labs/09-monitoring.md)) with two ceilings: **memory** (a number of bytes: beyond it the kernel kills a process of the group) and **CPU** (a *quota* of microseconds of CPU time in each *period*: 50,000 out of 100,000 means half a CPU, and the process is **paused** for the rest of each period). On **Fargate**, ECS sets these two numbers from the task-level `cpu` and `memory` of your task definition (`memory` is the hard limit; ECS-on-EC2 also has a softer `memoryReservation`, and its container-level `cpu` is a relative weight, not a cap). That is why a Fargate task definition **must** state them: they are both the reservation and the cap.
 
 **The lab, mapped to ECS.** Compose is a small orchestrator on one machine:
 
@@ -84,6 +88,7 @@ A trimmed **ECS task definition** for the lab's API (an illustration: the lab do
   "cpu": "256",
   "memory": "512",
   "taskRoleArn": "arn:aws:iam::123456789012:role/lab-api-task",
+  "executionRoleArn": "arn:aws:iam::123456789012:role/lab-ecs-execution",
   "containerDefinitions": [{
     "name": "api",
     "image": "123456789012.dkr.ecr.eu-west-3.amazonaws.com/lab-api:0.1.0",
@@ -101,6 +106,7 @@ A trimmed **ECS task definition** for the lab's API (an illustration: the lab do
 | `"networkMode": "awsvpc"` | Each task gets its **own network interface** and IP address in your VPC subnet, so security groups apply to the task itself. | Required for Fargate. |
 | `"cpu": "256"`, `"memory": "512"` | The task's size: 256 CPU units = 0.25 vCPU, 512 MiB. Fargate accepts only certain pairs. These become the cgroup limits of the experiments below. | Too small and the task is **OOM-killed** (exit 137); too big and you pay for unused capacity. |
 | `"taskRoleArn"` | The IAM **role** the program receives (temporary credentials, [AWS 02](./02-iam.md)): no access key in the image. | Without a role the SDK finds no credentials. |
+| `"executionRoleArn"` | A second role, used by **ECS itself** (not by your program) to pull the image from ECR, fetch the `secrets` and write the logs, before the program starts. | Without it a task that uses ECR or Secrets Manager fails to start. |
 | `"image": "...ecr..."` | The image, in AWS's registry (**ECR**), in the same Region. | A tag such as `latest` hides which version runs: pin it, as the lab does. |
 | `"environment"` / `"secrets"` | Plain settings, and values fetched from Secrets Manager at start (compose's `.env`). | Passwords in `environment` are visible in the console. |
 | `"healthCheck"` | The command ECS runs inside the container; failing it replaces the task. The same Python one-liner as the compose healthcheck. | Without it ECS only knows whether the process is alive, not whether it works. |
@@ -118,7 +124,7 @@ A trimmed **ECS task definition** for the lab's API (an illustration: the lab do
 | `date +%s%N` | The time in nanoseconds; the difference before and after a command is its duration. |
 
 ## Hands-on
-The script `run.sh` has six small experiments (images `alpine:3.24` and `python:3.12.16-slim-trixie`; throw-away containers; nothing is changed in the lab):
+Six small experiments (images `alpine:3.24` and `python:3.12.16-slim-trixie`; throw-away containers; nothing is changed in the lab). Run these commands one after the other:
 
 ```bash
 docker top aws-local-lab-redis-1 -o pid,user,args
@@ -136,7 +142,7 @@ docker run --rm python:3.12.16-slim-trixie python -c "$CPU"
 docker run --rm --cpus 0.5 python:3.12.16-slim-trixie python -c "$CPU"
 for i in 1 2 3; do s=$(date +%s%N); docker run --rm alpine:3.24 true; e=$(date +%s%N); echo "docker run alpine true: $(( (e - s) / 1000000 )) ms"; done
 ```
-(On Git Bash for Windows, start with `export MSYS_NO_PATHCONV=1` so that `/sys/...` is not rewritten.) The real output of my run (the `==` titles are `echo` lines of the script):
+(On Git Bash for Windows, start with `export MSYS_NO_PATHCONV=1` so that `/sys/...` is not rewritten.) The real output of my run (the `==` titles are `echo` lines that I added between the experiments; they are not part of the commands above):
 
 ```text
 == 1. a container is a process (here Redis, as the host sees it)
