@@ -1,9 +1,9 @@
 # Lab 09 — Monitoring (CloudWatch)
 
 > **AWS equivalent:** Amazon CloudWatch (metrics, dashboards, logs; alarms are mentioned, not built) — and Amazon Managed Service for Prometheus / Managed Grafana for the tools used here  ·  **Time:** ~3 h  ·  **Difficulty:** ★★★
-> **Builds on:** [Lab 08](./08-frontend-cdn.md)  ·  **Reference solution:** commits `f049902` (step 29), `1f7646f` (step 30), `fab29f2` (step 31), `b6e8bed` (step 32) on `dev`
+> **Builds on:** [Lab 08](./08-frontend-cdn.md)  ·  **Reference solution:** commits `f049902` (step 29), `1f7646f` (step 30), `fab29f2` (step 31), `b6e8bed` (step 32), `d4e7465` (step 33) on `dev`
 
-> **Status:** in progress. Steps 29–32 are written. Steps 33–35 and the closing sections (5–11) come next.
+> **Status:** in progress. Steps 29–33 are written. Steps 34–35 and the closing sections (5–11) come next.
 
 ## 1. What you will learn
 - Explain the difference between **metrics** (numbers over time) and **logs** (events as text), and what each one is for.
@@ -916,6 +916,295 @@ make test
 - The datasource is **provisioned**: it exists because a file says so, is read-only in the web page, and would come back identically after `docker compose down -v` and `up`. Dashboards (steps 33 and 34) will use the same mechanism.
 - **Not done:** no dashboards yet; no alerting; one administrator account only. The password protects the login page, but traffic to `grafana.localhost` is plain HTTP (the HTTPS listener of step 28 applies to the default host only), acceptable on `127.0.0.1`, not for anything beyond it.
 
+### Step 33 — The first dashboard: request rate, latency and errors
+**Why:** Grafana can already reach Prometheus (step 32), but an empty Grafana shows nothing. A **dashboard** is a saved set of **panels**, each panel being one query drawn as a graph. This one answers the three questions that matter for any web service, sometimes called the "RED" signals:
+- **Rate**: how many requests per second arrive?
+- **Errors**: what share of them fail?
+- **Duration**: how long do they take, for the slow ones too?
+
+It is the lab's **CloudWatch dashboard**. And like the datasource, it is **provisioned**: the dashboard is a JSON file in the repository, loaded by Grafana at start, so it can be reviewed, versioned and rebuilt exactly.
+
+**The three queries (PromQL), explained once.** `http_requests_total` and `http_request_duration_seconds` are the metrics of step 29; Prometheus (step 30) stores them with the label `job="api"`.
+1. **Rate by route:** `sum by (path) (rate(http_requests_total{job="api"}[1m]))`. A counter only grows, so `rate(...[1m])` converts it into **speed**: the average increase **per second** over the last minute, for each replica separately. `sum by (path)` then **adds the replicas up**, keeping one line per route.
+2. **p95 latency:** `histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{job="api"}[1m])))`. The histogram stores, for each bucket `le` ("less than or equal"), a counter of requests that were that fast. Take the rate of each bucket, add the replicas up **keeping `le`**, and `histogram_quantile(0.95, ...)` finds the duration under which 95 % of requests fall.
+3. **Error rate:** `(sum(rate(http_requests_total{job="api",status=~"5.."}[1m])) or vector(0)) / sum(rate(http_requests_total{job="api"}[1m]))`. The numerator is the speed of **5xx** answers (`status=~"5.."` is a regular expression: a 5 followed by any two characters); the denominator is the speed of **all** requests; the result is a share between 0 and 1, shown as a percentage. `or vector(0)` replaces "no series at all" (no error happened, so no 5xx series exists) with a `0`, so the line stays at 0 % instead of disappearing.
+
+**Do it.** Three files (plus the plan tick).
+
+1. `docker-compose.yml`: one more read-only mount in the `grafana` service, next to the provisioning folder:
+   ```yaml
+     grafana:
+       # ...
+       volumes:
+         - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+         # The dashboards themselves (JSON files); the provider in provisioning/dashboards/ points here.
+         - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+         - grafanadata:/var/lib/grafana
+   ```
+2. `monitoring/grafana/provisioning/dashboards/dashboards.yml`: the **provider**, which tells Grafana where to find dashboard files:
+   ```yaml
+   # Tells Grafana to load every dashboard file of a folder, at start and every 30 seconds after.
+   apiVersion: 1
+
+   providers:
+     - name: lab
+       folder: Lab                  # the folder of the dashboards in Grafana's menu
+       type: file
+       disableDeletion: true        # the web page cannot delete these dashboards
+       allowUiUpdates: false        # nor save changes to them: the files are the source of truth
+       updateIntervalSeconds: 30    # re-read the folder this often
+       options:
+         path: /var/lib/grafana/dashboards   # inside the container: the folder mounted in docker-compose.yml
+   ```
+   | Line | What it does | If you change or remove it |
+   |---|---|---|
+   | `providers: - name: lab` | One source of dashboards, called `lab`. | |
+   | `folder: Lab` | The folder in which the dashboards appear in Grafana's menu. | |
+   | `type: file` | The dashboards are JSON files on disk. | |
+   | `disableDeletion: true` | The web page refuses to delete these dashboards. | `false` lets someone delete one; it comes back at the next start. |
+   | `allowUiUpdates: false` | A person cannot save changes made in the web page over the file. | `true` makes the page the source of truth and the file a starting point: drift between the two. |
+   | `updateIntervalSeconds: 30` | Re-read the folder every 30 s: an edited file is picked up without a restart. | |
+   | `options.path` | The folder **inside the container**, where compose mounted `./monitoring/grafana/dashboards`. | A wrong path: Grafana starts but loads no dashboard. |
+
+3. `monitoring/grafana/dashboards/lab-api.json`: the dashboard itself. A Grafana dashboard is one JSON document; this is the **whole** file (it was written with a small generator script at first, but the repository keeps only this JSON, which is the source of truth):
+   ```json
+   {
+     "uid": "lab-api",
+     "title": "Lab - API",
+     "description": "Request rate, p95 latency and error rate of the API replicas (steps 29 to 33).",
+     "tags": [
+       "lab"
+     ],
+     "schemaVersion": 39,
+     "editable": false,
+     "refresh": "5s",
+     "time": {
+       "from": "now-15m",
+       "to": "now"
+     },
+     "panels": [
+       {
+         "id": 1,
+         "type": "timeseries",
+         "title": "Requests per second, by route",
+         "description": "rate() turns the counter http_requests_total into a speed; sum adds the replicas up.",
+         "datasource": {
+           "type": "prometheus",
+           "uid": "prometheus"
+         },
+         "gridPos": {
+           "h": 9,
+           "w": 12,
+           "x": 0,
+           "y": 0
+         },
+         "fieldConfig": {
+           "defaults": {
+             "unit": "reqps",
+             "custom": {
+               "fillOpacity": 10,
+               "showPoints": "never"
+             }
+           },
+           "overrides": []
+         },
+         "targets": [
+           {
+             "datasource": {
+               "type": "prometheus",
+               "uid": "prometheus"
+             },
+             "expr": "sum by (path) (rate(http_requests_total{job=\"api\"}[1m]))",
+             "legendFormat": "{{path}}",
+             "refId": "A"
+           }
+         ]
+       },
+       {
+         "id": 2,
+         "type": "timeseries",
+         "title": "Latency p95",
+         "description": "95 % of requests were faster than this (histogram_quantile on the histogram buckets).",
+         "datasource": {
+           "type": "prometheus",
+           "uid": "prometheus"
+         },
+         "gridPos": {
+           "h": 9,
+           "w": 12,
+           "x": 12,
+           "y": 0
+         },
+         "fieldConfig": {
+           "defaults": {
+             "unit": "s",
+             "custom": {
+               "fillOpacity": 10,
+               "showPoints": "never"
+             }
+           },
+           "overrides": []
+         },
+         "targets": [
+           {
+             "datasource": {
+               "type": "prometheus",
+               "uid": "prometheus"
+             },
+             "expr": "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{job=\"api\"}[1m])))",
+             "legendFormat": "p95",
+             "refId": "A"
+           }
+         ]
+       },
+       {
+         "id": 3,
+         "type": "timeseries",
+         "title": "Error rate (5xx answers / all requests)",
+         "description": "0 % is the goal. 'or vector(0)' makes it 0 instead of 'no data' when no error happened.",
+         "datasource": {
+           "type": "prometheus",
+           "uid": "prometheus"
+         },
+         "gridPos": {
+           "h": 9,
+           "w": 24,
+           "x": 0,
+           "y": 9
+         },
+         "fieldConfig": {
+           "defaults": {
+             "unit": "percentunit",
+             "custom": {
+               "fillOpacity": 10,
+               "showPoints": "never"
+             },
+             "min": 0
+           },
+           "overrides": []
+         },
+         "targets": [
+           {
+             "datasource": {
+               "type": "prometheus",
+               "uid": "prometheus"
+             },
+             "expr": "(sum(rate(http_requests_total{job=\"api\",status=~\"5..\"}[1m])) or vector(0)) / sum(rate(http_requests_total{job=\"api\"}[1m]))",
+             "legendFormat": "5xx share",
+             "refId": "A"
+           }
+         ]
+       }
+     ]
+   }
+   ```
+   | Part | What it does | If you change or remove it |
+   |---|---|---|
+   | `"uid": "lab-api"` | The fixed identifier: the dashboard's address is `/d/lab-api/...` and it stays the same after every re-creation. | Without it Grafana invents a random one. |
+   | `"editable": false`, `"refresh": "5s"` | The page does not offer to edit the panels; the dashboard re-queries every 5 s. | |
+   | `"time": {"from": "now-15m", "to": "now"}` | The window shown by default: the last 15 minutes. | |
+   | `"schemaVersion": 39` | The version of the JSON format. Grafana migrates old versions to its own on loading. | |
+   | `"type": "timeseries"` | The panel kind: a line graph over time. | |
+   | `"gridPos": {"h": 9, "w": 12, "x": 0, "y": 0}` | Position and size on a 24-column grid: width `w`, height `h`, column `x`, row `y`. Panels 1 and 2 share the first row (12 columns each), panel 3 takes the whole second row (24). | |
+   | `"datasource": {"type": "prometheus", "uid": "prometheus"}` | Which datasource answers: the provisioned one of step 32, **by its fixed uid**. | A different uid: the panel says "datasource not found". |
+   | `targets[].expr` | The PromQL query (the three above). | |
+   | `targets[].legendFormat` | The name of each line: `{{path}}` takes the label's value. | Without it the legend shows the whole label set. |
+   | `fieldConfig.defaults.unit` | How numbers are written: `reqps` (requests per second), `s` (seconds, shown as ms below one second), `percentunit` (0.05 shown as 5 %). | Without a unit the axis shows bare numbers. |
+
+**Start it.** Recreate Grafana (the compose file changed) and look at what it loaded:
+```bash
+docker compose up -d --wait grafana
+docker compose logs grafana --no-log-prefix | grep -i "provision.*dashboard"
+```
+```text
+ Container aws-local-lab-grafana-1 Started
+ Container aws-local-lab-grafana-1 Waiting
+ Container aws-local-lab-grafana-1 Healthy
+logger=provisioning.dashboard t=2026-11-23T13:49:03.198374903Z level=info msg="finished to provision dashboards"
+```
+(Grafana's admin password stays valid: it lives in the `grafanadata` volume, which the re-creation keeps.)
+
+**Check 1 — Grafana knows the dashboard, and it is read-only.** As in step 32, the calls run **inside** the Grafana container, so the password stays in the container's environment (`G` runs a command there):
+```bash
+G() { docker compose exec -T grafana sh -c "$1"; }
+G "curl -s -u \"admin:\$GF_SECURITY_ADMIN_PASSWORD\" 'http://127.0.0.1:3000/api/search?type=dash-db'"
+G "curl -s -u \"admin:\$GF_SECURITY_ADMIN_PASSWORD\" http://127.0.0.1:3000/api/dashboards/uid/lab-api"
+G "curl -s -o /dev/null -w '  DELETE /api/dashboards/uid/lab-api -> HTTP %{http_code}\n' -X DELETE -u \"admin:\$GF_SECURITY_ADMIN_PASSWORD\" http://127.0.0.1:3000/api/dashboards/uid/lab-api"
+```
+```text
+{'title': 'Lab - API', 'uid': 'lab-api', 'folderTitle': 'Lab', 'tags': ['lab']}
+  provisioned: True | provisionedExternalId: lab-api.json | canSave: True
+  panel 1 - Requests per second, by route | sum by (path) (rate(http_requests_total{job="api"}[1m]))
+  panel 2 - Latency p95 | histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{job="api"}[1m])))
+  panel 3 - Error rate (5xx answers / all requests) | (sum(rate(http_requests_total{job="api",status=~"5.."}[1m])) or vector...
+  DELETE /api/dashboards/uid/lab-api -> HTTP 400
+```
+(The first two answers were reduced to a few fields by a line of Python each; the long queries are cut for width.) **What it shows:** the dashboard is in the folder `Lab`, **`provisioned: True`** from the file `lab-api.json`, with its three panels. A request to **delete** it is refused (`400`: `disableDeletion`). I also saw the 30-second reload at work: a first, longer version of the file (four panels, 247 lines) had been loaded, I replaced it with this shorter one without restarting Grafana, and the next look at the API showed three panels.
+
+**Check 2 — traffic, including a failure.** A graph of a quiet system is a flat line, so the next script sends about 100 seconds of mixed requests through the load balancer, and **stops Postgres from second 40 to second 52**, so that the routes that need the database answer `500`:
+```bash
+#!/usr/bin/env bash
+# Run it from the project folder. About 100 seconds of mixed traffic through the load balancer. Between second 40 and 52 Postgres is stopped,
+# so the routes that need the database answer 500: that is what the error-rate panel is for.
+U=http://127.0.0.1:8088
+start=$(date +%s)
+stopped=0; restarted=0
+while [ $(( $(date +%s) - start )) -lt 100 ]; do
+  t=$(( $(date +%s) - start ))
+  if [ $t -ge 40 ] && [ $stopped -eq 0 ]; then docker compose stop postgres >/dev/null 2>&1; stopped=1; fi
+  if [ $t -ge 52 ] && [ $restarted -eq 0 ]; then docker compose start postgres >/dev/null 2>&1; restarted=1; fi
+  for p in /health /whoami /health /notes /notes/999999 /health /whoami; do curl -s -o /dev/null -m 5 $U$p; done
+  curl -s -o /dev/null -m 5 -X POST $U/health
+  sleep 0.3
+done
+echo "traffic finished"
+```
+(Each loop turn sends seven `GET`s and one `POST /health`, which answers `405`; `curl -m 5` gives up after 5 s; `$(( ... ))` is shell arithmetic on the clock.) Right after it, the three panel queries asked through Grafana's own datasource proxy (`Q` is a small helper like the `q` of step 30, sending the query to `/api/datasources/proxy/uid/prometheus/api/v1/query`):
+```text
+panel 1 (now):
+   {'path': '/health'} => 5.21828
+   {'path': '/notes'} => 1.2182
+   {'path': '/notes/{note_id}'} => 1.2182
+   {'path': '/whoami'} => 2.41823
+panel 2 (now):
+    => 0.00478
+panel 3 (now):
+    => 0.00361
+the 5xx seen during the Postgres outage (increase over the last 5 minutes):
+   {'path': '/notes', 'status': '500'} => 9.82712
+   {'path': '/notes/{note_id}', 'status': '500'} => 10.90573
+```
+**What each says:** the request rates are proportional to the script (`/health` three times per turn, `/whoami` twice, the others once: 5.2, 2.4, 1.2 and 1.2 requests per second). The **p95 latency** is **4.78 ms**. The **error rate** is 0.36 % at that moment, still decaying one minute after the outage; and the last query counts about **10 answers `500` on each of the two database routes** during the outage (the `/notes` list and the single-note route). Not `/health` and `/whoami`, which do not touch the database.
+
+**Check 3 — the screenshot (the step's check).** The dashboard in a real browser, logged in as `admin` (the same one-off Playwright script as in step 32, pointed at `/d/lab-api/lab-api?orgId=1&from=now-6m&to=now&kiosk`, where `kiosk` hides the menus), a few seconds after the script ended:
+
+![The Lab - API dashboard: requests per second by route rising to about 6 req/s, p95 latency near 4.8 ms, and an error-rate spike of about 5 % during the Postgres outage](./images/lab-09/step-33-dashboard.png)
+
+Reading it from left to right: **requests per second** are low (the 10-second health checks of Compose, which call `/health`) until 13:50:20, then climb to 6 req/s for `/health` while the other routes follow; **p95 latency** is flat at about **4.75 ms** and rises by about a tenth of a millisecond under load; the **error rate** is exactly 0 % until 13:51:00, jumps to **5 %** when Postgres stops, decays as the successful requests dilute it and returns to 0 when the database is back. Three panels, three real behaviours of the system.
+
+**Why is p95 "4.75 ms" and almost flat?** Not a coincidence: the histogram's finest bucket is `le="0.005"` (5 ms), and every request here finishes in less than that. `histogram_quantile` knows only the buckets, so it **interpolates inside the first bucket** (from 0 to 5 ms) and returns 95 % of its width: **4.75 ms**, whatever the real time of 0.7 ms or 3 ms. The result is correct to the precision of the buckets and no better: a histogram **cannot show differences smaller than its smallest bucket**. To see them, create the histogram with finer buckets (an exercise).
+
+**Regression check — the whole suite:**
+```bash
+make test
+```
+```text
+02_failover: all checks passed
+02_load_balancing: all checks passed
+03_network_isolation: all checks passed
+04_persistence: all checks passed
+05_cache: all checks passed
+06_storage: all checks passed
+07_async: all checks passed
+```
+The first run of the suite ended with `02_failover: FAILED` (`only 59 of 60 requests succeeded with one replica dead`), the known intermittent failure of [Lab 02](./02-load-balancing.md); `bash tests/02_failover.sh` alone, five seconds later, passed (`60 of 60`), and the other six scripts passed in the first run. (The block above shows the six plus the re-run of that script, with exit code 0 for each.)
+
+**What just happened:**
+- The metrics collected since step 29 are now **visible**: a dashboard loaded from a file shows the rate, the 95th-percentile latency and the 5xx share of the three replicas **added up**, refreshed every 5 seconds.
+- You saw monitoring do its job: a deliberate failure (Postgres stopped for 12 s) is **visible** as a spike in the error panel and in the `500` counts per route, and its **end** is visible too. That is exactly what a CloudWatch alarm would watch.
+- The dashboard is **configuration as code**: the JSON is in git, Grafana re-reads it every 30 s, the web page can neither edit nor delete it.
+- **Not done:** CPU and memory panels (step 34); no alert rules; a latency histogram whose smallest bucket (5 ms) is coarser than this API's real latency.
+
 ## 5–11. To be completed at the end of Lab 09
 Verify, Troubleshooting, Going to real AWS, Clean up, Check your understanding, Exercises and Further reading are written when the lab ends (step 35). The problems met so far:
 
@@ -936,4 +1225,9 @@ Verify, Troubleshooting, Going to real AWS, Clean up, Check your understanding, 
 | Every `docker compose ...` command stops with `required variable GRAFANA_ADMIN_PASSWORD is missing a value` | The compose file demands the variable (no default on purpose) and `.env` does not have it yet. Compose reads it for **every** command, even `ps`. | Add `GRAFANA_ADMIN_PASSWORD=<your local value>` to `.env` (see `.env.example`). |
 | After changing `GRAFANA_ADMIN_PASSWORD` in `.env`, the old password still works and the new one does not | Grafana reads the variable only when it creates its database, at the first start; the password is then stored in the `grafanadata` volume. (From Grafana's documentation; not tested here.) | Change it in Grafana's profile page, or delete the volume (`docker compose down`, `docker volume rm aws-local-lab_grafanadata`) to start from the variable again: this loses what Grafana stored by hand. |
 | In a screenshot of the datasource page the green "Successfully queried" box is cut off at the bottom | The page is long and the result appears below the visible part, after pressing Test. | Scroll the box into view before the picture (`scroll_into_view_if_needed()`), as done for `step-32-test-ok.png`. |
+| The p95 panel is almost a flat line at about 4.75 ms | The finest histogram bucket is 5 ms and every request is faster: `histogram_quantile` interpolates inside that bucket (95 % of 5 ms = 4.75 ms). | Expected. For finer resolution create the histogram with smaller buckets (exercise). |
+| The dashboard shows an older version of the JSON, or no panel, right after editing the file | Grafana re-reads the dashboards folder every 30 s (`updateIntervalSeconds`). | Wait 30 s and refresh the page, or restart Grafana (`docker compose up -d grafana`). |
+| `DELETE /api/dashboards/uid/lab-api` answers `400` | The dashboard is provisioned (`disableDeletion: true`): the web page may not delete it. | Expected. To remove it, delete the file and wait for the reload. |
+| The error-rate panel shows "No data" while nothing fails (reasoning: not tested here) | With no 5xx answer at all there is no series to divide: the numerator is empty. | The query ends the numerator with `or vector(0)`, which makes it `0`. |
+| The first version of the dashboard file had 247 lines (four panels, extra options) | Too big for one step. | Slimmed down to the three panels of the plan (129 lines); the status-code panel is an exercise. |
 | `02_failover` fails with `59 of 60` in `make test` | The known intermittent failure of Lab 02 (unrelated to the metrics). | Run it again: `bash tests/02_failover.sh`. |
