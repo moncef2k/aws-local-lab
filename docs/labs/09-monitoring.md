@@ -950,7 +950,7 @@ It is the lab's **CloudWatch dashboard**. And like the datasource, it is **provi
      - name: lab
        folder: Lab                  # the folder of the dashboards in Grafana's menu
        type: file
-       disableDeletion: true        # the web page cannot delete these dashboards
+       disableDeletion: true        # if a file is removed, keep its dashboard in Grafana
        allowUiUpdates: false        # nor save changes to them: the files are the source of truth
        updateIntervalSeconds: 30    # re-read the folder this often
        options:
@@ -961,7 +961,7 @@ It is the lab's **CloudWatch dashboard**. And like the datasource, it is **provi
    | `providers: - name: lab` | One source of dashboards, called `lab`. | |
    | `folder: Lab` | The folder in which the dashboards appear in Grafana's menu. | |
    | `type: file` | The dashboards are JSON files on disk. | |
-   | `disableDeletion: true` | The web page refuses to delete these dashboards. | `false` lets someone delete one; it comes back at the next start. |
+   | `disableDeletion: true` | If a dashboard's file is later **removed**, the dashboard stays in Grafana's database instead of being deleted with it. | `false`: Grafana deletes the dashboard when its file disappears. (Grafana's documented meaning; not tested here.) |
    | `allowUiUpdates: false` | A person cannot save changes made in the web page over the file. | `true` makes the page the source of truth and the file a starting point: drift between the two. |
    | `updateIntervalSeconds: 30` | Re-read the folder every 30 s: an edited file is picked up without a restart. | |
    | `options.path` | The folder **inside the container**, where compose mounted `./monitoring/grafana/dashboards`. | A wrong path: Grafana starts but loads no dashboard. |
@@ -1139,7 +1139,20 @@ G "curl -s -o /dev/null -w '  DELETE /api/dashboards/uid/lab-api -> HTTP %{http_
   panel 3 - Error rate (5xx answers / all requests) | (sum(rate(http_requests_total{job="api",status=~"5.."}[1m])) or vector...
   DELETE /api/dashboards/uid/lab-api -> HTTP 400
 ```
-(The first two answers were reduced to a few fields by a line of Python each; the long queries are cut for width.) **What it shows:** the dashboard is in the folder `Lab`, **`provisioned: True`** from the file `lab-api.json`, with its three panels. A request to **delete** it is refused (`400`: `disableDeletion`). I also saw the 30-second reload at work: a first, longer version of the file (four panels, 247 lines) had been loaded, I replaced it with this shorter one without restarting Grafana, and the next look at the API showed three panels.
+(The first two answers are reduced to a few fields by a line of Python each, which reads the JSON from the pipe (`... | python -c "..."`); the long queries are cut for width:
+```python
+# for the search answer
+import sys, json
+for d in json.load(sys.stdin):
+    print({k: d.get(k) for k in ('title', 'uid', 'folderTitle', 'tags')})
+# for the dashboard answer
+import sys, json
+d = json.load(sys.stdin)
+print('  provisioned:', d['meta'].get('provisioned'), '| provisionedExternalId:', d['meta'].get('provisionedExternalId'), '| canSave:', d['meta'].get('canSave'))
+for p in d['dashboard']['panels']:
+    print('  panel', p['id'], '-', p['title'], '|', p['targets'][0]['expr'][:70] + ('...' if len(p['targets'][0]['expr']) > 70 else ''))
+```
+) **What it shows:** the dashboard is in the folder `Lab`, **`provisioned: True`** from the file `lab-api.json`, with its three panels (`canSave: True` only says that this user has the right to save dashboards in general; I did not try to save over this one). A request to **delete** it through the API is refused (`400`): Grafana does not delete provisioned dashboards through its API or web page. (I did not test whether `disableDeletion: false` changes that: Grafana documents the flag as deciding what happens when the **file** is removed.) I also saw the 30-second reload at work: a first, longer version of the file (four panels, 247 lines) had been loaded, I replaced it with this shorter one without restarting Grafana, and the next look at the API showed three panels.
 
 **Check 2 — traffic, including a failure.** A graph of a quiet system is a flat line, so the next script sends about 100 seconds of mixed requests through the load balancer, and **stops Postgres from second 40 to second 52**, so that the routes that need the database answer `500`:
 ```bash
@@ -1159,7 +1172,17 @@ while [ $(( $(date +%s) - start )) -lt 100 ]; do
 done
 echo "traffic finished"
 ```
-(Each loop turn sends seven `GET`s and one `POST /health`, which answers `405`; `curl -m 5` gives up after 5 s; `$(( ... ))` is shell arithmetic on the clock.) Right after it, the three panel queries asked through Grafana's own datasource proxy (`Q` is a small helper like the `q` of step 30, sending the query to `/api/datasources/proxy/uid/prometheus/api/v1/query`):
+(Each loop turn sends seven `GET`s and one `POST /health`, which answers `405`; `curl -m 5` gives up after 5 s; `$(( ... ))` is shell arithmetic on the clock.) Right after it, the three panel queries asked through Grafana's own datasource proxy (the helper `Q` sends a query to the endpoint `/api/datasources/proxy/uid/prometheus/api/v1/query` of Grafana, with the credentials of the container, and prints one line per series; `G` is the helper of Check 1):
+```bash
+Q() { G "curl -s -u \"admin:\$GF_SECURITY_ADMIN_PASSWORD\" -G 'http://127.0.0.1:3000/api/datasources/proxy/uid/prometheus/api/v1/query' --data-urlencode 'query=$1'" | python -c "
+import sys, json
+d = json.load(sys.stdin)['data']['result']
+for r in sorted(d, key=lambda r: str(r['metric'])):
+    m = {k: v for k, v in r['metric'].items() if k not in ('__name__',)}
+    print('  ', m if m else '', '=>', round(float(r['value'][1]), 5))
+if not d: print('   (no result)')"; }
+Q 'sum by (path) (rate(http_requests_total{job="api"}[1m]))'      # panel 1; the same call for each query
+```:
 ```text
 panel 1 (now):
    {'path': '/health'} => 5.21828
@@ -1174,7 +1197,7 @@ the 5xx seen during the Postgres outage (increase over the last 5 minutes):
    {'path': '/notes', 'status': '500'} => 9.82712
    {'path': '/notes/{note_id}', 'status': '500'} => 10.90573
 ```
-**What each says:** the request rates are proportional to the script (`/health` three times per turn, `/whoami` twice, the others once: 5.2, 2.4, 1.2 and 1.2 requests per second). The **p95 latency** is **4.78 ms**. The **error rate** is 0.36 % at that moment, still decaying one minute after the outage; and the last query counts about **10 answers `500` on each of the two database routes** during the outage (the `/notes` list and the single-note route). Not `/health` and `/whoami`, which do not touch the database.
+**What each says:** the request rates are proportional to the script (per turn: `/health` three times, plus the `POST /health` that answers `405` and carries the same `path` label, so four calls for `/health`; `/whoami` twice; `/notes` and `/notes/{note_id}` once each; hence about 5.2, 2.4, 1.2 and 1.2 requests per second, the Compose health checks adding a little to `/health`). The **p95 latency** is **4.78 ms**. The **error rate** is 0.36 % at that moment, still decaying after the outage (the one-minute window slides every second, so a value read a few seconds earlier or later, such as the 2 to 3 % visible in the screenshot at 13:52:00, is different); and the last query counts about **10 answers `500` on each of the two database routes** during the outage (the `/notes` list and the single-note route). Not `/health` and `/whoami`, which do not touch the database.
 
 **Check 3 — the screenshot (the step's check).** The dashboard in a real browser, logged in as `admin` (the same one-off Playwright script as in step 32, pointed at `/d/lab-api/lab-api?orgId=1&from=now-6m&to=now&kiosk`, where `kiosk` hides the menus), a few seconds after the script ended:
 
@@ -1182,7 +1205,7 @@ the 5xx seen during the Postgres outage (increase over the last 5 minutes):
 
 Reading it from left to right: **requests per second** are low (the 10-second health checks of Compose, which call `/health`) until 13:50:20, then climb to 6 req/s for `/health` while the other routes follow; **p95 latency** is flat at about **4.75 ms** and rises by about a tenth of a millisecond under load; the **error rate** is exactly 0 % until 13:51:00, jumps to **5 %** when Postgres stops, decays as the successful requests dilute it and returns to 0 when the database is back. Three panels, three real behaviours of the system.
 
-**Why is p95 "4.75 ms" and almost flat?** Not a coincidence: the histogram's finest bucket is `le="0.005"` (5 ms), and every request here finishes in less than that. `histogram_quantile` knows only the buckets, so it **interpolates inside the first bucket** (from 0 to 5 ms) and returns 95 % of its width: **4.75 ms**, whatever the real time of 0.7 ms or 3 ms. The result is correct to the precision of the buckets and no better: a histogram **cannot show differences smaller than its smallest bucket**. To see them, create the histogram with finer buckets (an exercise).
+**Why is p95 "4.75 ms" and almost flat?** Not a coincidence: the histogram's finest bucket is `le="0.005"` (5 ms), and almost every request here finishes in less than that (a few do not: the result is 4.78 ms, not exactly 4.75 ms). `histogram_quantile` knows only the buckets, so it **interpolates inside the first bucket** (from 0 to 5 ms) and returns 95 % of its width: **4.75 ms**, whatever the real time of 0.7 ms or 3 ms. The result is correct to the precision of the buckets and no better: a histogram **cannot show differences smaller than its smallest bucket**. To see them, create the histogram with finer buckets (an exercise).
 
 **Regression check — the whole suite:**
 ```bash
@@ -1227,7 +1250,7 @@ Verify, Troubleshooting, Going to real AWS, Clean up, Check your understanding, 
 | In a screenshot of the datasource page the green "Successfully queried" box is cut off at the bottom | The page is long and the result appears below the visible part, after pressing Test. | Scroll the box into view before the picture (`scroll_into_view_if_needed()`), as done for `step-32-test-ok.png`. |
 | The p95 panel is almost a flat line at about 4.75 ms | The finest histogram bucket is 5 ms and every request is faster: `histogram_quantile` interpolates inside that bucket (95 % of 5 ms = 4.75 ms). | Expected. For finer resolution create the histogram with smaller buckets (exercise). |
 | The dashboard shows an older version of the JSON, or no panel, right after editing the file | Grafana re-reads the dashboards folder every 30 s (`updateIntervalSeconds`). | Wait 30 s and refresh the page, or restart Grafana (`docker compose up -d grafana`). |
-| `DELETE /api/dashboards/uid/lab-api` answers `400` | The dashboard is provisioned (`disableDeletion: true`): the web page may not delete it. | Expected. To remove it, delete the file and wait for the reload. |
+| `DELETE /api/dashboards/uid/lab-api` answers `400` | The dashboard is provisioned: Grafana does not delete provisioned dashboards through its API. | Expected. To remove it for good, delete its file; with `disableDeletion: true` it then stays in the database, with `false` Grafana deletes it at the next reload (documented behaviour, not tested here). |
 | The error-rate panel shows "No data" while nothing fails (reasoning: not tested here) | With no 5xx answer at all there is no series to divide: the numerator is empty. | The query ends the numerator with `or vector(0)`, which makes it `0`. |
 | The first version of the dashboard file had 247 lines (four panels, extra options) | Too big for one step. | Slimmed down to the three panels of the plan (129 lines); the status-code panel is an exercise. |
 | `02_failover` fails with `59 of 60` in `make test` | The known intermittent failure of Lab 02 (unrelated to the metrics). | Run it again: `bash tests/02_failover.sh`. |
