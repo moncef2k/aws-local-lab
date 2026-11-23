@@ -14,7 +14,7 @@ and links to the official documentation.
 | 02 | [IAM: users, roles, policies, access keys](./02-iam.md) | ✅ written | fake credentials (Lab 06) |
 | 03 | [Compute: EC2, ECS, Fargate and EKS](./03-compute.md) | ✅ written | Docker, then k3d |
 | 04 | [VPC: subnets, route tables, gateways](./04-vpc.md) | ✅ written | `public` / `private` Docker networks (Lab 03) |
-| 05 | ELB: ALB, target groups, health checks | ⬜ planned | Nginx (Lab 02) |
+| 05 | [ELB: ALB, target groups, health checks](./05-elb.md) | ✅ written | Nginx (Lab 02) |
 | 06 | [RDS: managed databases](./06-rds.md) | ✅ written | Postgres container (Lab 04) |
 | 07 | [ElastiCache](./07-elasticache.md) | ✅ written | Redis container (Lab 05) |
 | 08 | [S3: buckets, objects, presigned URLs](./08-s3.md) | ✅ written | SeaweedFS (Lab 06) |

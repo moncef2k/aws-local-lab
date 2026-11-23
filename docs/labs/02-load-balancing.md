@@ -724,3 +724,4 @@ make down        # stops and removes the containers and the network; nothing els
 - Course: [Nginx 04 - Upstreams and load-balancing methods](../courses/nginx/04-upstream-and-load-balancing.md)
 - Course: [Nginx 05 - Timeouts, retries and passive health checks](../courses/nginx/05-timeouts-retries-failover.md)
 - Course: [Nginx 08 - Logs and debugging](../courses/nginx/08-logs-and-debugging.md)
+- Course: [AWS 05 - ELB: ALB, target groups, health checks](../courses/aws/05-elb.md)

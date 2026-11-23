@@ -30,7 +30,7 @@ Modules marked ⬜ are planned, ✅ are written.
 | Workers and queues | 7 | 0 |
 | Kubernetes | 10 | 0 |
 | Terraform | 6 (+1 on request) | 0 |
-| [AWS](./aws/README.md) | 12 (+2 on request) | 8 |
+| [AWS](./aws/README.md) | 12 (+2 on request) | 9 |
 
 ## Which lab uses which course
 Modules whose topic first appears in each lab. Read them before, during or after the lab.

@@ -196,7 +196,7 @@ on top of the 2-per-step cap (and with its own ticket created then).
 | 02 | IAM: users, roles, policies, access keys | `02-iam.md` | step 18 (Lab 06) | step 32 | AWSLAB-128 | Fake access keys for the local S3 (SeaweedFS); presigned URLs (19-20) |
 | 03 | Compute: EC2, ECS, Fargate and EKS | `03-compute.md` | step 2 (Lab 01) | step 33 | AWSLAB-131 | Lab 01: container vs VM, 'Going to real AWS'; EKS from step 40 |
 | 04 | VPC: subnets, route tables, gateways | `04-vpc.md` | step 8 (Lab 03) | step 10 | AWSLAB-84 | Public/private Docker networks |
-| 05 | ELB: ALB, target groups, health checks | `05-elb.md` | step 4 (Lab 02) | step 34 | - | Nginx stands in for the ALB |
+| 05 | ELB: ALB, target groups, health checks | `05-elb.md` | step 4 (Lab 02) | step 34 | AWSLAB-133 | Nginx stands in for the ALB |
 | 06 | RDS: managed databases | `06-rds.md` | step 10 (Lab 04) | step 12 | AWSLAB-88 | Postgres container stands in for RDS |
 | 07 | ElastiCache | `07-elasticache.md` | step 15 (Lab 05) | step 25 | AWSLAB-114 | Redis container stands in for ElastiCache |
 | 08 | S3: buckets, objects, presigned URLs | `08-s3.md` | step 18 (Lab 06) | step 33 | AWSLAB-130 | SeaweedFS (local S3), `POST /upload` |
