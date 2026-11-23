@@ -144,7 +144,7 @@ Nothing will be installed system-wide without asking you first.
 - [x] **31. cAdvisor.** `AWSLAB-49` Per-container CPU/RAM metrics (may need Docker Desktop/WSL2 tweaks — will explain if not). *Check:* `container_cpu_usage_seconds_total` returns series.
 - [x] **32. Grafana + datasource provisioning.** `AWSLAB-50` Behind LB at `grafana.localhost`, admin password from `.env`. *Check:* login works, Prometheus datasource green.
 - [x] **33. Dashboard (1/2).** `AWSLAB-51` Provisioned JSON: request rate, p95 latency, error rate. *Check:* panels show data under curl traffic (screenshot).
-- [ ] **34. Dashboard (2/2).** `AWSLAB-52` CPU and RAM per container panels. *Check:* panels populated (screenshot).
+- [x] **34. Dashboard (2/2).** `AWSLAB-52` CPU and RAM per container panels. *Check:* panels populated (screenshot).
 - [ ] **35. Loki + log shipper.** `AWSLAB-53` 🔀 Loki + Grafana Alloy (Promtail is EOL — will check current docs) shipping container logs. *Check:* LogQL query in Grafana returns API logs.
 
 ### Lab 10 — Testing & load (k6) · epic `AWSLAB-14`
