@@ -985,3 +985,4 @@ The files live in the named volume `s3data` (step 18), so they survive `make dow
 
 ## Go deeper
 - Course: [AWS 02 - IAM: users, roles, policies, access keys](../courses/aws/02-iam.md)
+- Course: [AWS 08 - S3: buckets, objects, presigned URLs](../courses/aws/08-s3.md)
