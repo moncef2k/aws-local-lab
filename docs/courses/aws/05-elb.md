@@ -40,7 +40,7 @@
 |---|---|---|---|
 | **ALB** (Application) | 7 (HTTP/HTTPS, gRPC, WebSocket) | Web applications and APIs: host/path rules, redirects, TLS, authentication | The one this lab imitates |
 | **NLB** (Network) | 4 (TCP, UDP, TLS) | Very high throughput, static IP addresses, non-HTTP protocols | Does not read HTTP |
-| **GWLB** (Gateway) | 3 | Insert security appliances (firewalls) in the traffic path | Specialised |
+| **GWLB** (Gateway) | 3 (with tunnels at 4) | Insert security appliances (firewalls) in the traffic path | Specialised |
 
 An ALB is made of a few objects:
 
@@ -70,7 +70,7 @@ flowchart LR
 | `proxy_pass http://api;` | the rule's **forward** action to a target group |
 | `upstream api { server api:8000 ...; }` | the **target group** `api` (targets found by DNS, as ECS registers its tasks) |
 | `return 301 https://$host:8443$request_uri;` | a **redirect** action (HTTP to HTTPS) |
-| `max_fails=1 fail_timeout=10s` | the **unhealthy threshold**, but **passive**: Nginx (open source) has no probes of its own |
+| `max_fails=1 fail_timeout=10s` (Nginx's defaults) | the **unhealthy threshold**, but **passive**: Nginx (open source) has no probes of its own |
 | Docker's own `healthcheck` of each container | what **ECS** checks and uses to replace a task |
 
 ## The code, line by line
@@ -95,7 +95,7 @@ server {
 |---|---|---|
 | `upstream api { ... }` | Declares the target group by name; `proxy_pass http://api` refers to it. | Without it there is nothing to forward to. |
 | `server api:8000 resolve` | Gives **one name** that Docker's DNS turns into the addresses of all three replicas, and keeps following them: a replica that restarts with a new IP is picked up. ECS does the equivalent by registering and deregistering task IPs in the target group. | Without `resolve` Nginx would look the name up once at start and keep stale addresses. |
-| `max_fails=1 fail_timeout=10s` | **Passive health check**: after one failed attempt, the target is left out for 10 s. | Without it a dead target would still be tried (and fail) for every request that round robin sends to it. |
+| `max_fails=1 fail_timeout=10s` | **Passive health check**: after one failed attempt, the target is left out for 10 s. These two values are Nginx's **defaults**; writing them down makes the behaviour visible. | `max_fails=0` **turns the passive check off**: the dead target stays in the rotation. The lab's `proxy_next_upstream` (below) then still retries the request on another replica, at the price of a failed attempt each time. |
 | `listen 80 default_server;` | The listener; `default_server` makes this host the one used when no `server_name` matches (the rule "default"). | |
 | `location = /` / `location /assets/` / `location /` | Path rules: Nginx picks the **most specific** match (exact, then longest prefix), where an ALB uses an explicit **priority number** per rule and the first match wins ([Nginx 02](../nginx/02-config-server-location.md)). | Reorder an ALB's priorities and a catch-all rule can hide the specific ones. |
 
@@ -162,10 +162,10 @@ bash docs/courses/aws/examples/elb_tour.sh
 2. **Host-based rules.** The same address and port, four `Host` headers, four **different backends**: the application's health route (`{"status":"ok"}`), Grafana's health page (database ok, version 13.1.10), Prometheus (`Prometheus Server is Healthy.`) and the object store (an S3 XML error, `403`, because the request is anonymous). This is an ALB with four host-header rules.
 3. **Path-based rules and a redirect.** For the default host, `/assets/...` goes to the frontend container (`application/javascript`), `/health` and `/notes/...` go to the API (`application/json`; the `404` is the API saying "no such note"), and **`/` answers `301`**: since [step 28](../../labs/08-frontend-cdn.md) the page is redirected from HTTP to HTTPS, which is an ALB **redirect action**.
 4. **The configuration, read as rules.** The `nginx -T` lines list five target groups (`upstream api`, `frontend`, `s3`, `prometheus`, `grafana`), three named hosts, and for the default host the three path rules in the order the file declares them (`location = /`, `location /assets/`, `location /`), plus the two listeners (`listen 80 default_server`, `listen 443 ssl`).
-5. **A target fails.** With `api-2` stopped, **all 30** requests were answered `200`, and the 30 `/whoami` requests that followed were shared **15 / 15** between the two replicas left. The load balancer noticed the dead target and skipped it. Here it did so **passively**: an attempt to reach a stopped replica fails, Nginx retries another one and leaves the failed one aside for 10 s (`fail_timeout`). (The intermittent `59 of 60` of Lab 02's failover test is a reminder that passive detection can let a request through to a dead target; the cause there was not established.) An ALB would instead **probe** each target every 30 s and take it out after 2 failures, without needing a real request to fail first.
+5. **A target fails.** With `api-2` stopped, **all 30** requests were answered `200`, and the 30 `/whoami` requests that followed were shared **15 / 15** between the two replicas left. The load balancer noticed the dead target and skipped it. Here it did so **passively**: an attempt to reach a stopped replica fails, Nginx retries the request on another one (the directive `proxy_next_upstream`) and leaves the failed one aside for 10 s (`fail_timeout`). (The intermittent `59 of 60` of Lab 02's failover test is a reminder that passive detection can let a request through to a dead target; the cause there was not established.) An ALB would instead **probe** each target every 30 s and take it out after 2 failures, without needing a real request to fail first.
 
 ## What if…?
-**…there were no health check at all?** With neither `max_fails` nor a probe, round robin would keep sending one request in every three to the stopped replica: **one third of the users would get errors** until someone removed it by hand. This is the case that part 5 prevents; the lab's tests ([Lab 02](../../labs/02-load-balancing.md)) check that the other two replicas carry all the requests. (Not run here as a separate experiment: the configuration was not changed.)
+**…the passive check were switched off (`max_fails=0`)?** Round robin would keep sending one request in every three to the stopped replica. In this lab those requests would **not** fail, because `location /` also has `proxy_next_upstream error timeout http_502 http_503 http_504; proxy_next_upstream_tries 3;`: when the connection to a target fails, Nginx retries the same request on another target (for `GET`s and other idempotent methods, not a `POST`). Users would see **extra delay** (a failed attempt before each success) instead of errors, and without that retry directive **a third of the requests would fail**. An ALB without health checks would behave like the second case. (Reasoning from the configuration, not run: the configuration was not changed.)
 
 ## In short
 1. **ELB** is the managed family of load balancers; the **ALB** (layer 7) has **listeners**, **rules** (host, path, header conditions; forward, redirect or fixed-response actions), **target groups** and **health checks**; the **NLB** works at layer 4.
