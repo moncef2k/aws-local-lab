@@ -1,0 +1,14 @@
+# Grafana reads this folder at start and creates what it describes ("provisioning"): the datasource
+# exists without anyone clicking in the web page, and a re-created Grafana gets it back.
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus              # a fixed id: dashboards (steps 33 and 34) refer to the datasource by it
+    type: prometheus
+    access: proxy                # the Grafana SERVER calls Prometheus (the browser never does)
+    url: http://prometheus:9090  # the Docker DNS name of the Prometheus container, private network
+    isDefault: true
+    editable: false              # the web page cannot change it: the file is the source of truth
+    jsonData:
+      timeInterval: 5s           # the scrape interval of prometheus.yml, so rate() windows make sense
