@@ -843,13 +843,58 @@ G "curl -s -u \"admin:\$GF_SECURITY_ADMIN_PASSWORD\" 'http://127.0.0.1:3000/api/
 ```
 (The first answer is filtered to a few fields by a line of Python; the third is also read by Python: `status` and the value.) **What it shows:** the datasource nobody created by hand is there, with the `uid` of the file and `readOnly: True` (provisioned). Its **health check** answers `"status":"OK"` and `Successfully queried the Prometheus API`: the green tick. And a **real query** sent through Grafana's proxy (`count(up == 1)`) returns **5**: the five healthy targets of Prometheus (3 API replicas, cAdvisor, Prometheus itself) are visible from Grafana.
 
-**Check 3 — what a person sees (screenshots).** A browser (Chromium in the pinned Playwright container) logged in as `admin` and opened the datasource page `/connections/datasources/edit/prometheus`. The password was passed to the browser container through an environment variable read from the Grafana container, not typed or shown, and does not appear in the pictures. (This login needs a few more lines than `scripts/screenshot.sh` offers, so the script used was a one-off, not added to the repository.) First the top of the page: a banner **"Provisioned data source: this data source was added by config and cannot be modified using the UI"**, and the URL `http://prometheus:9090` from our file:
+**Check 3 — what a person sees (screenshots).** A browser (Chromium in the pinned Playwright container) logged in as `admin` and opened the datasource page `/connections/datasources/edit/prometheus`. The password was passed to the browser container through an environment variable read from the Grafana container, not typed or shown, and does not appear in the pictures. (This login needs a few more lines than `scripts/screenshot.sh` offers, so the script used was a one-off, shown in full below rather than added to `scripts/`.) First the top of the page: a banner **"Provisioned data source: this data source was added by config and cannot be modified using the UI"**, and the URL `http://prometheus:9090` from our file:
 
 ![Grafana's page for the Prometheus datasource: a "Provisioned data source" banner and the URL http://prometheus:9090](./images/lab-09/step-32-datasource.png)
 
 Then after pressing **Test**: the green box **"Successfully queried the Prometheus API"**:
 
 ![The same page after the Test button: a green box saying "Successfully queried the Prometheus API"](./images/lab-09/step-32-test-ok.png)
+
+The one-off script (`gshot.py`; Playwright, Python; it reads the password from the environment variable `GF_PASS`, which the command below fills from the Grafana container without printing it):
+```python
+import os
+import socket
+
+from playwright.sync_api import sync_playwright
+
+host = "grafana.localhost"
+base = "http://grafana.localhost:8088"
+with sync_playwright() as p:
+    b = p.chromium.launch(args=[f"--host-resolver-rules=MAP {host} {socket.gethostbyname(host)}"])
+    page = b.new_page(viewport={"width": 1280, "height": 800})
+    page.goto(base + "/login", wait_until="load", timeout=45000)
+    page.get_by_label("Email or username").fill("admin")
+    page.get_by_label("Password", exact=False).first.fill(os.environ["GF_PASS"])
+    page.get_by_role("button", name="Log in").click()
+    page.wait_for_url(lambda u: "/login" not in u, timeout=30000)
+    page.goto(base + "/connections/datasources/edit/prometheus", wait_until="load", timeout=45000)
+    page.wait_for_timeout(2500)
+    # picture 1: the top of the page: a provisioned (read-only) datasource and its URL
+    page.screenshot(path="/out/step-32-datasource.png", clip={"x": 0, "y": 0, "width": 1280, "height": 640})
+    btn = page.get_by_role("button", name="Save & test")
+    if btn.count() == 0:
+        btn = page.get_by_role("button", name="Test")
+    btn.first.click()
+    banner = page.get_by_text("Successfully queried the Prometheus API").first
+    banner.wait_for(timeout=30000)
+    banner.scroll_into_view_if_needed()
+    page.evaluate("window.scrollBy(0, 300)")
+    page.wait_for_timeout(700)
+    # picture 2: the green result of the test
+    page.screenshot(path="/out/step-32-test-ok.png")
+    print("title:", page.title())
+    b.close()
+```
+```bash
+export MSYS_NO_PATHCONV=1                        # Git Bash on Windows
+OUT="$(pwd -W)/docs/labs/images/lab-09"           # on Linux or macOS: OUT="$(pwd)/docs/labs/images/lab-09"
+export GF_PASS="$(docker compose exec -T grafana printenv GF_SECURITY_ADMIN_PASSWORD | tr -d '\r\n')"
+docker run --rm -i -e GF_PASS --add-host grafana.localhost:host-gateway -v "$OUT:/out" mcr.microsoft.com/playwright/python:v1.65.2-noble \
+  sh -c 'pip install -q --disable-pip-version-check --root-user-action=ignore --break-system-packages "playwright==1.65.2" >/dev/null 2>&1 && python -' < gshot.py
+unset GF_PASS
+```
+(`-e GF_PASS` passes the variable to the container without writing its value on the command line; `--add-host grafana.localhost:host-gateway` lets the browser container reach the load balancer on your machine; `-v "$OUT:/out"` is where the two pictures are written; `-i` and `< gshot.py` feed the script to Python.)
 
 **Regression check — the whole suite:**
 ```bash
