@@ -32,6 +32,8 @@
 | **Signature (SigV4)** | The way every AWS request proves its sender: the request is signed with a key **derived from the secret**, the date, the region and the service. The secret itself is never sent. |
 | **Presigned URL** | A link that carries a signature in its query string, so that anyone holding it can make **one specific request** until it expires, using the permissions of the identity that signed it. |
 | **SDK** | A library (here `boto3` for Python) that finds credentials, signs requests and calls the service for you. |
+| **EC2, ECS, Lambda** | Three ways to run your program on AWS: a virtual machine (**EC2**), a container service (**ECS**), a function started on demand (**Lambda**). Each can be given a role. |
+| **MFA** (multi-factor authentication) | A second proof besides the password, such as a code from a phone app. The root user should always have it. |
 
 ## The idea
 **Everyday analogy.** An office building. At the entrance a guard checks your **badge** (authentication: *who are you?*). Then every door checks the **list of rooms your badge opens** (authorization: *may you enter here?*). The owner has a master key that opens everything and sits in a safe (the **root user**). Staff have personal badges (**users**). Visitors and contractors get a **day pass** that opens a few doors and stops working in the evening (a **role** assumed through STS: temporary credentials). A machine in the building, such as the delivery robot, does not get a badge written on a sticky note; it is given the day pass of "robot" when it starts (an **instance or task role**). The list of rooms is a **policy**, written once and attached to a badge or a group of badges.
@@ -43,7 +45,7 @@
 
 ```mermaid
 flowchart TD
-  R["Request: principal + action + resource"] --> D{"any statement with Effect Deny that matches?"}
+  R["Request: principal + action + resource (simplified: one account, identity policies only)"] --> D{"any statement with Effect Deny that matches?"}
   D -- yes --> X["DENIED (an explicit Deny always wins)"]
   D -- no --> A{"any statement with Effect Allow that matches?"}
   A -- yes --> OK["ALLOWED"]
@@ -124,7 +126,8 @@ def decide(action, resource):
 | `list_objects_v2(Bucket=..., MaxKeys=1)` | The S3 call "list the objects of a bucket" (at most 1 result): used here only to see whether the request is accepted. |
 | `generate_presigned_url("get_object", Params=..., ExpiresIn=3)` | Build a signed link to download one object, valid for 3 seconds. Pure local calculation: no network call. |
 | `urllib.request.urlopen(url)` | Call a URL from the standard library; an HTTP error such as 403 is raised as an exception, caught to print its code. |
-| `docker run --rm -v "$D/docs/courses/aws/examples:/demo:ro" -w /demo python:3.12.16-slim-trixie python policy_eval.py` | The toy evaluator in a throw-away container (it needs only Python, no AWS): `-v` shows the `examples` folder read-only as `/demo`, `-w` starts there. |
+| `docker run --rm -v "$D/docs/courses/aws/examples:/demo:ro" -w /demo python:3.12.16-slim-trixie python policy_eval.py` | The toy evaluator in a throw-away container (it needs only Python, no AWS): `--rm` deletes the container when it ends, `-v` shows the `examples` folder read-only as `/demo`, `-w` starts there. |
+| `MSYS_NO_PATHCONV=1` (before `docker run`) | Git Bash on Windows only: stops it from rewriting `/demo` into a Windows path. |
 
 ## Hands-on
 **A — the lab's S3 asks "who are you?"** The script [`examples/iam_demo.py`](./examples/iam_demo.py) (about 65 lines) lists the bucket with different identities, then tests a presigned URL. Run from the project folder with the lab up:
@@ -151,7 +154,7 @@ docker compose exec -T api python - < docs/courses/aws/examples/iam_demo.py
 ```
 (The three small helper functions of the script, `client`, `try_list` and `http_status`, only build a client, print the outcome and return an HTTP status. The script creates two tiny objects under `iam-demo/` for part 3 and deletes them at the end.) **How to read it:**
 1. **Authentication has three distinct failures.** The right key with a **wrong secret** gives `SignatureDoesNotMatch` (the key exists, but the signature computed with the wrong secret does not match). An **unknown key id** gives `InvalidAccessKeyId`. **No credentials** at all is refused too (`403`). Only the right pair is accepted. Notice that the secret is never sent: the server recomputes the signature with its own copy.
-2. **The region is part of the signature, but not checked here.** A request signed for `eu-west-1` was accepted by the lab's SeaweedFS. Real S3 would refuse it (the signature scope must match the region of the bucket). Another thing the lab **does not simulate**.
+2. **The region is part of the signature, but not checked here.** A request signed for `eu-west-1` was accepted by the lab's SeaweedFS. Real S3 would refuse it (the signature scope must match the region of the bucket; the usual error is `AuthorizationHeaderMalformed`). Another thing the lab **does not simulate**.
 3. **A presigned URL is a signed permission.** Its query string holds the algorithm, the credential (key id plus the *scope* `20261123/us-east-1/s3/aws4_request`: date, region, service), the date, the lifetime (`X-Amz-Expires`, 3 s), the signed headers and the **signature**. The URL as issued works (`200`). **Changing one character** of the signature fails (`403`), and so does **reusing the signature for another object**: the signature covers the exact path. And **after the 3 seconds** it expires (`403`). (The `X-Amz-Credential` value contains the key id, which is why the demo prints only its scope.) The lab's API issues such links for downloads (Lab 06, step 20), for 300 seconds by default.
 
 **B — a policy, evaluated.** The toy evaluator on the policy above and six requests:
