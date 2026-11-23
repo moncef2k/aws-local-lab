@@ -463,3 +463,4 @@ To remove the small test image pulled in step 1: `docker rmi hello-world:linux`.
 
 ## Go deeper
 - Course: [Docker 02 - Docker Desktop on Windows (WSL2)](../courses/docker/02-docker-desktop-wsl2.md)
+- Course: [AWS 01 - Regions and Availability Zones](../courses/aws/01-regions-and-azs.md)

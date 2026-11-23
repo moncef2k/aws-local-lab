@@ -192,7 +192,7 @@ on top of the 2-per-step cap (and with its own ticket created then).
 
 | # | Module | File | First appears | Target step | Ticket | Used by |
 |---|---|---|---|---|---|---|
-| 01 | Regions and Availability Zones | `01-regions-and-azs.md` | step 1 (Lab 00) | step 32 | - | Lab 00 theory: what AWS is, what a laptop cannot simulate |
+| 01 | Regions and Availability Zones | `01-regions-and-azs.md` | step 1 (Lab 00) | step 32 | AWSLAB-129 | Lab 00 theory: what AWS is, what a laptop cannot simulate |
 | 02 | IAM: users, roles, policies, access keys | `02-iam.md` | step 18 (Lab 06) | step 32 | AWSLAB-128 | Fake access keys for the local S3 (SeaweedFS); presigned URLs (19-20) |
 | 03 | Compute: EC2, ECS, Fargate and EKS | `03-compute.md` | step 2 (Lab 01) | step 33 | - | Lab 01: container vs VM, 'Going to real AWS'; EKS from step 40 |
 | 04 | VPC: subnets, route tables, gateways | `04-vpc.md` | step 8 (Lab 03) | step 10 | AWSLAB-84 | Public/private Docker networks |

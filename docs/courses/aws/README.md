@@ -10,7 +10,7 @@ and links to the official documentation.
 ## Modules
 | # | Module | Status | Stand-in in the labs |
 |---|---|---|---|
-| 01 | Regions and Availability Zones | ⬜ planned | (not simulated) |
+| 01 | [Regions and Availability Zones](./01-regions-and-azs.md) | ✅ written | (not simulated) |
 | 02 | [IAM: users, roles, policies, access keys](./02-iam.md) | ✅ written | fake credentials (Lab 06) |
 | 03 | Compute: EC2, ECS, Fargate and EKS | ⬜ planned | Docker, then k3d |
 | 04 | [VPC: subnets, route tables, gateways](./04-vpc.md) | ✅ written | `public` / `private` Docker networks (Lab 03) |
